@@ -60,6 +60,8 @@ public partial class App : Application
     {
         try { _mainViewModel?.Dispose(); }
         catch (Exception ex) { Log.Error("Shutdown cleanup failed", ex); }
+        // Only stops a backend this process launched; a user-started backend stays alive.
+        BackendLauncher.StopIfOwned();
         base.OnExit(e);
     }
 }

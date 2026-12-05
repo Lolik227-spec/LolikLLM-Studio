@@ -11,7 +11,7 @@ params) at Q4_K_M, plus a DFlash2 block-diffusion draft for speculative decoding
 
 | Path | Contents |
 |---|---|
-| `core/` | pinned llama.cpp checkout + `patches/` (our engine changes) |
+| `core/` | pinned llama.cpp checkout (built with CUDA, unpatched upstream) |
 | `server/` | `LolikBackend` — supervisor, proxy, queue, metrics, AutoTune |
 | `studio/` | `LolikStudio` — WPF/MVVM desktop app (RU/EN, dark + green) |
 | `optimizer/` | search space, scoring, profile store |
@@ -32,5 +32,20 @@ powershell -File scripts\build_studio.ps1
 
 ## Honest status
 
-See `docs/REPORT.md` — it reports only measured numbers from this machine, including what did not
-help. No synthetic metrics are used anywhere in the app.
+**v1.0.0**, measured on the target machine (RTX 2060 SUPER 8 GB, Ryzen 5 5500, 32 GB DDR4-3200):
+
+| Metric | Value |
+|---|---|
+| Decode, 64k context, default profile | **33.2 t/s** (median of 3 warm runs) |
+| Decode, 64k context, with a browser decoding video | 16.7-17.6 t/s |
+| Peak observed decode | 37.9 t/s |
+| Prefill | 32-42 t/s |
+| Context | 65,536 tokens, q8_0 KV |
+| VRAM | 7.4-7.8 GB of 8 GB |
+| RAM working set | ~16.9 GB |
+| Smoke tests | 28/28 |
+
+Speculative decoding with the DFlash2 draft and the MoE expert cache were both measured and
+are slower on this hardware, so they are off by default. 70 t/s is not reachable: the CPU-resident
+experts alone cost ~48 ms per token and the GPU has room for only 10-11 of 41 blocks.
+Full measurements and the impossibility argument are in `docs/REPORT.md` and `docs/EXPERIMENTS.md`.

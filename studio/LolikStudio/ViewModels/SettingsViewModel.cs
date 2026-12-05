@@ -14,10 +14,11 @@ public sealed class LanguageOption
     public override string ToString() => Label;
 }
 
-public sealed class ThemeOption
+public sealed class ThemeOption : ObservableObject
 {
+    private string _label = "";
     public string Id { get; init; } = "dark";
-    public string Label { get; set; } = "";
+    public string Label { get => _label; set => Set(ref _label, value); }
     public override string ToString() => Label;
 }
 
@@ -151,10 +152,12 @@ public sealed class SettingsViewModel : ObservableObject, ILocalizablePage
             if (!Uri.TryCreate(BackendUrl.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
                 errors.Add(L.T("invalid_backend_url"));
 
-            if (!int.TryParse(ControlPort, out var controlPort) || controlPort < 1 || controlPort > 65535)
-                errors.Add(L.T("invalid_control_port"));
-            if (!int.TryParse(ApiPort, out var apiPort) || apiPort < 1 || apiPort > 65535)
-                errors.Add(L.T("invalid_api_port"));
+            bool controlOk = int.TryParse(ControlPort, out var controlPort) && controlPort is >= 1 and <= 65535;
+            bool apiOk = int.TryParse(ApiPort, out var apiPort) && apiPort is >= 1 and <= 65535;
+            if (!controlOk) errors.Add(L.T("invalid_control_port"));
+            if (!apiOk) errors.Add(L.T("invalid_api_port"));
+            if (controlOk && apiOk && controlPort == apiPort)
+                errors.Add(L.T("ports_must_differ"));
             if (!int.TryParse(IdleUnload, out var idle) || idle < 0)
                 errors.Add(L.T("invalid_idle"));
 
@@ -200,6 +203,11 @@ public sealed class SettingsViewModel : ObservableObject, ILocalizablePage
 
             Status = pushed ? L.T("settings_saved") : L.T("settings_saved_local");
         }
+        catch (Exception ex)
+        {
+            Status = ex.Message;
+            Log.Error("Failed to save settings", ex);
+        }
         finally { IsBusy = false; }
     }
 
@@ -218,6 +226,10 @@ public sealed class SettingsViewModel : ObservableObject, ILocalizablePage
             var up = health.UptimeSec is double sec ? TimeSpan.FromSeconds(sec).ToString(@"hh\:mm\:ss") : "n/a";
             Status = L.F("connection_ok", health.Version ?? "?", up);
             _api.NoteOnline();
+        }
+        catch (Exception ex)
+        {
+            Status = L.T("connection_failed") + " " + ex.Message;
         }
         finally { IsBusy = false; }
     }

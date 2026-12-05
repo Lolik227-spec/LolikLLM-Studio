@@ -43,7 +43,7 @@ public sealed class TrialOutcome
 /// Shared trial harness used by AutoTune and Benchmarks: start one configuration,
 /// send a deterministic short generation, read real timings, then unload.
 /// </summary>
-public sealed class TrialHarness
+public sealed class TrialHarness : IDisposable
 {
     public const string DefaultPrompt =
         "Explain in one dense paragraph why memory bandwidth, not FLOPs, limits token decoding for a quantized mixture-of-experts model running on a single consumer GPU.";
@@ -317,4 +317,6 @@ public sealed class TrialHarness
         public double PromptSeconds { get; set; }
         public DateTime At { get; set; }
     }
+
+    public void Dispose() => _http.Dispose();
 }

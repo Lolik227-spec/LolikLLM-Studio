@@ -23,6 +23,9 @@ public sealed class LogHub
     private const int RingSize = 2000;
     private static readonly Regex KeyPattern = new(@"sk-lolik-[0-9a-fA-F]{8,}", RegexOptions.Compiled);
     private static readonly Regex BearerPattern = new(@"(?i)(bearer\s+)[A-Za-z0-9._\-]+", RegexOptions.Compiled);
+    private static readonly Regex QuerySecretPattern = new(
+        @"(?i)\b(api[_-]?key|access[_-]?token|token|secret|password)=([^&\s""']+)",
+        RegexOptions.Compiled);
 
     private readonly object _lock = new();
     private readonly Queue<LogEntry> _ring = new();
@@ -104,6 +107,7 @@ public sealed class LogHub
         if (!_redact) return text;
         var result = KeyPattern.Replace(text, "sk-lolik-***");
         result = BearerPattern.Replace(result, "$1***");
+        result = QuerySecretPattern.Replace(result, "$1=***");
         return result;
     }
 

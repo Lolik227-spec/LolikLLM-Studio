@@ -13,11 +13,12 @@ public partial class ChatsView : UserControl
     public ChatsView()
     {
         InitializeComponent();
-        DataContextChanged += OnDataContextChanged;
+        DataContextChanged += (_, _) => Attach();
+        Loaded += (_, _) => Attach();
         Unloaded += (_, _) => Detach();
     }
 
-    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    private void Attach()
     {
         Detach();
         _vm = DataContext as ChatsViewModel;

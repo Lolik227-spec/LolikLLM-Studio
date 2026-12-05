@@ -259,7 +259,8 @@
                                                            Foreground="{DynamicResource Brush.TextDim}" />
                                             </Border>
 
-                                            <md:MarkdownView Markdown="{Binding Content}" Margin="0,3,0,0" />
+                                            <md:MarkdownView Markdown="{Binding Content}"
+                                                             IsStreaming="{Binding IsStreaming}" Margin="0,3,0,0" />
 
                                             <TextBlock Text="▍" Foreground="{DynamicResource Brush.Accent}"
                                                        FontSize="14" Margin="0,2,0,0"

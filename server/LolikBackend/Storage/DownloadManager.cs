@@ -98,7 +98,7 @@ public sealed class DownloadManager : IDisposable
             _items[id] = state;
         }
 
-        _log.Info("backend", $"Download started: {uri} -> {dest}");
+        _log.Info("backend", $"Download started: {SafeUrl(uri)} -> {dest}");
         _ = Task.Run(() => RunAsync(state, _disposeCts.Token), CancellationToken.None);
         return state.Snapshot();
     }
@@ -287,7 +287,7 @@ public sealed class DownloadManager : IDisposable
                     state.Item.Error = ex.Message;
                     state.Item.Mbps = 0;
                 }
-                _log.Error("backend", $"Download failed for {state.Url}: {ex.Message}");
+                _log.Error("backend", $"Download failed for {SafeUrl(state.Url)}: {ex.Message}");
                 return;
             }
             finally
@@ -342,6 +342,26 @@ public sealed class DownloadManager : IDisposable
 
     private static long? ParseTotal(ContentRangeHeaderValue? range) =>
         range?.To ?? range?.Length;
+
+    /// <summary>Never write signed query strings or credentials into the log ring.</summary>
+    private static string SafeUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return "download";
+        return SafeUrl(uri);
+    }
+
+    private static string SafeUrl(Uri uri)
+    {
+        try
+        {
+            var builder = new UriBuilder(uri) { Query = "", UserName = "", Password = "" };
+            return builder.Uri.GetLeftPart(UriPartial.Path);
+        }
+        catch
+        {
+            return "download";
+        }
+    }
 
     public void Dispose()
     {

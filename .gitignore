@@ -20,3 +20,7 @@ logs/
 *.db
 *.db-wal
 *.db-shm
+
+# local runtime state and portable bundle
+data/
+dist/

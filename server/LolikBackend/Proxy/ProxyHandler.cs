@@ -16,9 +16,8 @@ namespace LolikBackend.Proxy;
 /// Generation calls are serialized through <see cref="GenerationQueue"/>; response bytes are
 /// forwarded verbatim with a flush after every chunk so SSE reaches clients immediately.
 /// </summary>
-public sealed class ProxyHandler
-{
-    private const int MaxBodyForInspection = 16 * 1024 * 1024;
+public sealed class ProxyHandler : IDisposable
+{    private const int MaxBodyForInspection = 16 * 1024 * 1024;
     private const int MaxJsonCapture = 4 * 1024 * 1024;
     private const int TailSize = 64 * 1024;
 
@@ -27,6 +26,7 @@ public sealed class ProxyHandler
     private readonly ApiKeyStore _keys;
     private readonly MetricsCollector _metrics;
     private readonly SettingsStore _settings;
+    private readonly ModelCatalog _catalog;
     private readonly LogHub _log;
     private readonly HttpClient _http;
     private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web);
@@ -37,6 +37,7 @@ public sealed class ProxyHandler
         ApiKeyStore keys,
         MetricsCollector metrics,
         SettingsStore settings,
+        ModelCatalog catalog,
         LogHub log)
     {
         _supervisor = supervisor;
@@ -44,6 +45,7 @@ public sealed class ProxyHandler
         _keys = keys;
         _metrics = metrics;
         _settings = settings;
+        _catalog = catalog;
         _log = log;
         _http = new HttpClient(new SocketsHttpHandler
         {
@@ -69,7 +71,8 @@ public sealed class ProxyHandler
         }
 
         var path = ctx.Request.Path.Value ?? "";
-        if (!path.StartsWith("/v1", StringComparison.OrdinalIgnoreCase))
+        if (!path.Equals("/v1", StringComparison.OrdinalIgnoreCase) &&
+            !path.StartsWith("/v1/", StringComparison.OrdinalIgnoreCase))
         {
             await WriteErrorAsync(ctx, StatusCodes.Status404NotFound, "not_found", "Only /v1/* is exposed on the public API.");
             return;
@@ -99,6 +102,22 @@ public sealed class ProxyHandler
                            (path.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)
                             || path.EndsWith("/completions", StringComparison.OrdinalIgnoreCase)
                             || path.EndsWith("/embeddings", StringComparison.OrdinalIgnoreCase));
+
+        // llama-server is not running (no model yet, or test mode): answer the model listing
+        // from the local catalog and fail generations with a clear, structured error instead
+        // of a raw connection-refused 502.
+        if (isModels && !_supervisor.IsRunning)
+        {
+            await WriteCatalogModelsAsync(ctx, path);
+            return;
+        }
+
+        if (!isModels && !_supervisor.IsRunning)
+        {
+            await WriteErrorAsync(ctx, StatusCodes.Status503ServiceUnavailable, "no_model_loaded",
+                "No model is loaded. Load a model through the control API before calling /v1.");
+            return;
+        }
 
         byte[]? body = null;
         if (!isModels && HasRequestBody(ctx.Request.Method) &&
@@ -489,6 +508,48 @@ public sealed class ProxyHandler
         await ctx.Response.WriteAsync(JsonSerializer.Serialize(payload, _json), ctx.RequestAborted);
     }
 
+    /// <summary>OpenAI-compatible /v1/models served from the catalog while no process is loaded.</summary>
+    private async Task WriteCatalogModelsAsync(HttpContext ctx, string path)
+    {
+        if (!HttpMethods.IsGet(ctx.Request.Method))
+        {
+            await WriteErrorAsync(ctx, StatusCodes.Status405MethodNotAllowed, "method_not_allowed",
+                "Use GET to list models.");
+            return;
+        }
+
+        if (path.Equals("/v1/models", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("/v1/models/", StringComparison.OrdinalIgnoreCase))
+        {
+            var data = _catalog.Models
+                .Where(m => m.Downloaded)
+                .Select(m => new { id = m.Id, @object = "model", created = 0L, owned_by = "lolik" })
+                .ToArray();
+            await WriteJsonAsync(ctx, StatusCodes.Status200OK, new { @object = "list", data });
+            return;
+        }
+
+        var id = Uri.UnescapeDataString(path["/v1/models/".Length..].Trim('/'));
+        var model = _catalog.Find(id);
+        if (model is null)
+        {
+            await WriteErrorAsync(ctx, StatusCodes.Status404NotFound, "model_not_found",
+                $"Model '{id}' was not found.");
+            return;
+        }
+
+        await WriteJsonAsync(ctx, StatusCodes.Status200OK,
+            new { id = model.Id, @object = "model", created = 0L, owned_by = "lolik" });
+    }
+
+    private async Task WriteJsonAsync(HttpContext ctx, int status, object payload)
+    {
+        if (ctx.Response.HasStarted) return;
+        ctx.Response.StatusCode = status;
+        ctx.Response.ContentType = "application/json; charset=utf-8";
+        await ctx.Response.WriteAsync(JsonSerializer.Serialize(payload, _json), ctx.RequestAborted);
+    }
+
     private static async Task<string> SafeReadAsync(HttpResponseMessage response, int max)
     {
         try
@@ -503,4 +564,6 @@ public sealed class ProxyHandler
             return "";
         }
     }
+
+    public void Dispose() => _http.Dispose();
 }

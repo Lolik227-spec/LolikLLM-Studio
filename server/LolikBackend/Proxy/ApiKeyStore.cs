@@ -1,4 +1,6 @@
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using LolikBackend.Storage;
 
@@ -24,6 +26,11 @@ public sealed class ApiKeyStore
         {
             if (settings.Snapshot().AutoGenerateApiKey) _key = GenerateAndPersist();
             else _key = "";
+        }
+        else
+        {
+            // Tighten permissions on a key file created by an older build.
+            RestrictToCurrentUser(AppPaths.ApiKeyFile);
         }
     }
 
@@ -100,7 +107,44 @@ public sealed class ApiKeyStore
         Directory.CreateDirectory(AppPaths.Root);
         var tmp = AppPaths.ApiKeyFile + ".tmp";
         File.WriteAllText(tmp, key);
+        RestrictToCurrentUser(tmp);
         File.Move(tmp, AppPaths.ApiKeyFile, overwrite: true);
+        RestrictToCurrentUser(AppPaths.ApiKeyFile);
+    }
+
+    /// <summary>
+    /// The key file is readable only by the account running the backend (no inherited
+    /// Users/Everyone ACEs). Failure to tighten the ACL is non-fatal but leaves the file
+    /// under the user-profile directory, which is already per-user.
+    /// </summary>
+    private static void RestrictToCurrentUser(string path)
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                var user = WindowsIdentity.GetCurrent().User;
+                if (user is null) return;
+
+                var security = new FileSecurity();
+                security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+                security.AddAccessRule(new FileSystemAccessRule(
+                    user,
+                    FileSystemRights.FullControl,
+                    InheritanceFlags.None,
+                    PropagationFlags.None,
+                    AccessControlType.Allow));
+                new FileInfo(path).SetAccessControl(security);
+            }
+            else
+            {
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+        }
+        catch
+        {
+            // Best effort: not every file system supports ACLs.
+        }
     }
 
     private static string LoadFromDisk()

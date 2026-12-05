@@ -290,8 +290,12 @@ public sealed class LabViewModel : ObservableObject, IActivatable, IDisposable, 
             SelectedModel = _ctx.Models.Models[0];
     }
 
+    private bool _refreshingProfiles;
+
     private async Task RefreshAsync()
     {
+        if (_refreshingProfiles) return;
+        _refreshingProfiles = true;
         IsBusy = true;
         Status = null;
         try
@@ -317,6 +321,7 @@ public sealed class LabViewModel : ObservableObject, IActivatable, IDisposable, 
         finally
         {
             IsBusy = false;
+            _refreshingProfiles = false;
             RaiseCommandStates();
         }
     }
@@ -439,8 +444,14 @@ public sealed class LabViewModel : ObservableObject, IActivatable, IDisposable, 
         await RefreshAsync();
     }
 
+    private bool _pollingTune;
+
     private async Task PollAutoTuneAsync()
     {
+        if (_pollingTune) return;
+        _pollingTune = true;
+        try
+        {
         var status = await _api.GetAsync<AutoTuneStatus>("/api/autotune/status");
         if (status == null)
         {
@@ -480,6 +491,11 @@ public sealed class LabViewModel : ObservableObject, IActivatable, IDisposable, 
             await RefreshAsync();
             if (!string.IsNullOrWhiteSpace(_bestProfileId))
                 SelectedProfile = Profiles.FirstOrDefault(p => p.Id == _bestProfileId) ?? SelectedProfile;
+        }
+        }
+        finally
+        {
+            _pollingTune = false;
         }
     }
 
@@ -580,7 +596,7 @@ public sealed class LabViewModel : ObservableObject, IActivatable, IDisposable, 
                             }
                             System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
                             {
-                                if (_isActive) _uiTimer.Start();
+                                if (_isActive && !_uiTimer.IsEnabled) _uiTimer.Start();
                             });
                         }
                         catch (JsonException) { }

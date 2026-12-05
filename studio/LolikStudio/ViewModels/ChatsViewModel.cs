@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
@@ -231,7 +232,7 @@ public sealed class ChatsViewModel : ObservableObject, IActivatable, IDisposable
     private double _topP = 0.95;
     private int _topK = 40;
     private int _maxTokens = 1024;
-    private int _contextSize = 8192;
+    private int _contextSize = 65536;
     private bool _showSettings;
     private ChatMessageViewModel? _editingMessage;
     private CancellationTokenSource? _cts;
@@ -463,7 +464,17 @@ public sealed class ChatsViewModel : ObservableObject, IActivatable, IDisposable
     public async Task OnActivatedAsync()
     {
         if (Chats.Count == 0) await ReloadChatListAsync();
-        if (_current == null && SelectedChat != null) await LoadChatAsync(SelectedChat.Id);
+        if (_current == null)
+        {
+            // Restore the most recent conversation on startup (list is ordered by updated_at).
+            var restore = SelectedChat ?? Chats.FirstOrDefault();
+            if (restore != null)
+            {
+                _selectedChat = restore;
+                OnPropertyChanged(nameof(SelectedChat));
+                await LoadChatAsync(restore.Id);
+            }
+        }
     }
 
     public void OnDeactivated()
@@ -477,6 +488,9 @@ public sealed class ChatsViewModel : ObservableObject, IActivatable, IDisposable
     public void Dispose()
     {
         LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
+        _searchTimer.Stop();
+        _saveTimer.Stop();
+        _flushTimer.Stop();
         Stop();
     }
 
@@ -886,10 +900,18 @@ public sealed class ChatsViewModel : ObservableObject, IActivatable, IDisposable
         }
         catch (ControlApiException ex)
         {
-            StatusMessage = ex.Body != null && ex.Body.Length < 300
-                ? ex.Message + ": " + ex.Body
-                : L.T("backend_request_failed") + " " + ex.Message;
-            Log.Warn("Chat request failed: " + ex.Message);
+            if (ex.Status == HttpStatusCode.Unauthorized)
+            {
+                StatusMessage = L.T("api_key_invalid");
+                Log.Warn("Chat request rejected: missing or invalid local API key (401)");
+            }
+            else
+            {
+                StatusMessage = ex.Body != null && ex.Body.Length < 300
+                    ? ex.Message + ": " + ex.Body
+                    : L.T("backend_request_failed") + " " + ex.Message;
+                Log.Warn("Chat request failed: " + ex.Message);
+            }
         }
         catch (Exception ex)
         {
@@ -907,28 +929,34 @@ public sealed class ChatsViewModel : ObservableObject, IActivatable, IDisposable
             assistant.Tps = _usageTps ?? assistant.Tps;
             assistant.ElapsedMs = _timingsMs ?? assistant.ElapsedMs ?? _streamWatch.Elapsed.TotalMilliseconds;
 
-            if (!string.IsNullOrWhiteSpace(assistant.Content) || assistant.HasReasoning)
+            try
             {
-                try { await _repo.UpdateMessageAsync(assistant.ToStored()); }
-                catch (Exception ex) { Log.Error("Failed to persist assistant message", ex); }
+                if (!string.IsNullOrWhiteSpace(assistant.Content) || assistant.HasReasoning)
+                    await _repo.UpdateMessageAsync(assistant.ToStored());
+                else
+                {
+                    Messages.Remove(assistant);
+                    try { await _repo.DeleteMessageAsync(chat.Id, assistant.Id); } catch { }
+                }
+
+                chat.UpdatedAt = DateTime.UtcNow;
+                await SaveCurrentChatAsync();
+                SelectedChat?.Apply(chat);
+                await ReloadChatListAsync();
             }
-            else
+            catch (Exception ex)
             {
-                Messages.Remove(assistant);
-                try { await _repo.DeleteMessageAsync(chat.Id, assistant.Id); } catch { }
+                Log.Error("Failed to persist the finished reply", ex);
             }
-
-            chat.UpdatedAt = DateTime.UtcNow;
-            await SaveCurrentChatAsync();
-            SelectedChat?.Apply(chat);
-            await ReloadChatListAsync();
-
-            _cts.Dispose();
-            _cts = null;
-            _streamTarget = null;
-            IsStreaming = false;
-            RaiseConversationState();
-            RequestScrollToEnd();
+            finally
+            {
+                _cts?.Dispose();
+                _cts = null;
+                _streamTarget = null;
+                IsStreaming = false;
+                RaiseConversationState();
+                RequestScrollToEnd();
+            }
         }
     }
 

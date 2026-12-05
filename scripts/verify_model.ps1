@@ -1,7 +1,7 @@
 # Verify downloaded GGUF: size and sha256 against Hugging Face LFS oid.
 param(
     [string]$Path = 'E:\lolik LLM\models\ornith\Ornith-1.5-35B-A3B-Q4_K_M.gguf',
-    [string]$ExpectedSha256 = '12d8d5c01bae7f23ea4822b2b96ba069d531f827d02a57c31002f2f95e72614a',
+    [string]$ExpectedSha256 = '12d8d5c01bae7f23ea4822b2f96ba069d531f827d02a57c31002f2f95e72614a',
     [long]$ExpectedBytes = 21864081056
 )
 $ErrorActionPreference = 'Stop'

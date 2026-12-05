@@ -44,14 +44,29 @@ public sealed class Sparkline : FrameworkElement
     {
         SnapsToDevicePixels = true;
         IsHitTestVisible = false;
+        Loaded += (_, _) => Attach(Values);
+        Unloaded += (_, _) => Detach();
+    }
+
+    private void Attach(IEnumerable? values)
+    {
+        Detach();
+        if (!IsLoaded) return;
+        _observable = values as INotifyCollectionChanged;
+        if (_observable != null) _observable.CollectionChanged += OnCollectionChanged;
+    }
+
+    private void Detach()
+    {
+        if (_observable == null) return;
+        _observable.CollectionChanged -= OnCollectionChanged;
+        _observable = null;
     }
 
     private static void OnValuesChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         var spark = (Sparkline)d;
-        if (spark._observable != null) spark._observable.CollectionChanged -= spark.OnCollectionChanged;
-        spark._observable = e.NewValue as INotifyCollectionChanged;
-        if (spark._observable != null) spark._observable.CollectionChanged += spark.OnCollectionChanged;
+        spark.Attach(e.NewValue as IEnumerable);
         spark.InvalidateVisual();
     }
 

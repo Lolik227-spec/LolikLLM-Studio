@@ -60,6 +60,36 @@ public static class SyntaxHighlighter
 
     private static readonly HashSet<string> JsonKeywords = new(StringComparer.Ordinal) { "true", "false", "null" };
 
+    private static readonly HashSet<string> SqlKeywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "select","from","where","insert","into","values","update","set","delete","create","table","alter","drop",
+        "index","view","join","inner","left","right","full","outer","on","as","and","or","not","null","is","in",
+        "between","like","group","by","order","having","limit","offset","union","all","distinct","case","when",
+        "then","else","end","primary","key","foreign","references","constraint","default","unique","check",
+        "begin","commit","rollback","transaction","with","returning","exists","asc","desc","count","sum","avg",
+        "min","max","coalesce","cast","int","integer","text","varchar","real","double","boolean","date","timestamp",
+        "pragma","explain","analyze","vacuum"
+    };
+
+    private static readonly HashSet<string> PowerShellKeywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "begin","break","catch","class","continue","data","define","do","dynamicparam","else","elseif","end",
+        "enum","exit","filter","finally","for","foreach","from","function","hidden","if","in","inlinescript",
+        "parallel","param","process","return","sequence","static","switch","throw","trap","try","until","using",
+        "var","while","workflow","write-output","write-host","get-item","set-item","remove-item","new-item",
+        "get-childitem","test-path","start-process","stop-process","invoke-command","invoke-expression",
+        "select-object","where-object","foreach-object","sort-object","measure-object","convertto-json",
+        "convertfrom-json","out-string","out-file","get-content","set-content","copy-item","move-item"
+    };
+
+    private static readonly HashSet<string> BashKeywords = new(StringComparer.Ordinal)
+    {
+        "if","then","else","elif","fi","for","while","until","do","done","case","esac","in","function","select",
+        "time","coproc","break","continue","return","exit","local","export","readonly","declare","unset",
+        "shift","source","alias","eval","exec","trap","set","echo","printf","read","cd","pwd","test","true",
+        "false","sudo","grep","sed","awk","cat","ls","mkdir","rm","cp","mv","chmod","chown","curl","wget"
+    };
+
     public static List<CodeToken> Highlight(string? code, string? language)
     {
         var tokens = new List<CodeToken>();
@@ -75,13 +105,18 @@ public static class SyntaxHighlighter
             "typescript" => TsKeywords,
             "javascript" => JsKeywords,
             "json" => JsonKeywords,
+            "sql" => SqlKeywords,
+            "powershell" => PowerShellKeywords,
+            "bash" => BashKeywords,
             _ => null
         };
 
         bool supportsLineComment = lang is "c" or "cpp" or "csharp" or "javascript" or "typescript" or "json";
-        bool supportsHashComment = lang == "python";
-        bool supportsBlockComment = lang is "c" or "cpp" or "csharp" or "javascript" or "typescript";
-        bool supportsBacktick = lang is "javascript" or "typescript";
+        bool supportsHashComment = lang is "python" or "bash" or "powershell";
+        bool supportsDashComment = lang == "sql";
+        bool supportsBlockComment = lang is "c" or "cpp" or "csharp" or "javascript" or "typescript" or "sql";
+        bool supportsBacktick = lang is "javascript" or "typescript" or "powershell";
+        bool supportsDollarVariable = lang is "bash" or "powershell" or "sql";
 
         int i = 0;
         var plain = new System.Text.StringBuilder();
@@ -96,6 +131,28 @@ public static class SyntaxHighlighter
         while (i < code.Length)
         {
             char c = code[i];
+
+            // PowerShell block comment <# ... #>
+            if (lang == "powershell" && c == '<' && i + 1 < code.Length && code[i + 1] == '#')
+            {
+                FlushPlain();
+                int end = code.IndexOf("#>", i + 2, StringComparison.Ordinal);
+                end = end < 0 ? code.Length : end + 2;
+                tokens.Add(new CodeToken(code[i..end], CodeTokenKind.Comment));
+                i = end;
+                continue;
+            }
+
+            // SQL line comment -- ...
+            if (supportsDashComment && c == '-' && i + 1 < code.Length && code[i + 1] == '-')
+            {
+                FlushPlain();
+                int end = code.IndexOf('\n', i);
+                if (end < 0) end = code.Length;
+                tokens.Add(new CodeToken(code[i..end], CodeTokenKind.Comment));
+                i = end;
+                continue;
+            }
 
             // Line comments
             if (supportsLineComment && c == '/' && i + 1 < code.Length && code[i + 1] == '/')
@@ -141,6 +198,21 @@ public static class SyntaxHighlighter
                 continue;
             }
 
+            // Variables ($var in shell / PowerShell, @var in SQL)
+            if (supportsDollarVariable && (c == '$' || (lang == "sql" && c == '@')))
+            {
+                int start = i;
+                i++;
+                while (i < code.Length && IsIdentChar(code[i])) i++;
+                if (i > start + 1)
+                {
+                    FlushPlain();
+                    tokens.Add(new CodeToken(code[start..i], CodeTokenKind.Type));
+                    continue;
+                }
+                i = start;
+            }
+
             // Strings
             if (c == '"' || c == '\'' || (c == '`' && supportsBacktick))
             {
@@ -150,6 +222,9 @@ public static class SyntaxHighlighter
                 i++;
                 while (i < code.Length)
                 {
+                    // SQL escapes a quote by doubling it.
+                    if (lang == "sql" && quote == '\'' && code[i] == '\'' && i + 1 < code.Length && code[i + 1] == '\'')
+                    { i += 2; continue; }
                     if (code[i] == '\\' && i + 1 < code.Length) { i += 2; continue; }
                     if (code[i] == quote) { i++; break; }
                     if (quote != '`' && code[i] == '\n') break;
@@ -207,6 +282,9 @@ public static class SyntaxHighlighter
             "js" or "javascript" or "node" or "jsx" => "javascript",
             "ts" or "typescript" or "tsx" => "typescript",
             "json" or "jsonc" => "json",
+            "sql" or "sqlite" or "postgres" or "postgresql" or "mysql" or "tsql" => "sql",
+            "ps1" or "powershell" or "pwsh" or "ps" => "powershell",
+            "bash" or "sh" or "shell" or "zsh" or "console" => "bash",
             _ => ""
         };
     }

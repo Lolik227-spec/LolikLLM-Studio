@@ -384,4 +384,10 @@ public sealed class MetricsCollector : BackgroundService
         public double? RequestsProcessing { get; set; }
         public DateTime At { get; set; } = DateTime.UtcNow;
     }
+
+    public override void Dispose()
+    {
+        _http.Dispose();
+        base.Dispose();
+    }
 }

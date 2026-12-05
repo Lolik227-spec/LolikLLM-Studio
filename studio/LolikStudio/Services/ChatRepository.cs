@@ -67,7 +67,9 @@ public sealed class SqliteChatRepository : IChatRepository
             DataSource = DataPaths.DbPath,
             Mode = SqliteOpenMode.ReadWriteCreate,
             Cache = SqliteCacheMode.Shared,
-            Pooling = true
+            Pooling = true,
+            // Applied to every pooled connection, not only to the initialization one.
+            DefaultTimeout = 5
         }.ToString();
 
     public async Task InitializeAsync()
@@ -88,7 +90,7 @@ public sealed class SqliteChatRepository : IChatRepository
                 top_p REAL NOT NULL DEFAULT 0.95,
                 top_k INTEGER NOT NULL DEFAULT 40,
                 max_tokens INTEGER NOT NULL DEFAULT 1024,
-                context_size INTEGER NOT NULL DEFAULT 8192,
+                context_size INTEGER NOT NULL DEFAULT 65536,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
@@ -271,7 +273,8 @@ public sealed class SqliteChatRepository : IChatRepository
         await using var cmd = con.CreateCommand();
         cmd.CommandText = """
             UPDATE messages SET content=$content, reasoning=$reasoning, model=$model, tokens=$tokens,
-                tps=$tps, elapsed_ms=$elapsed, attachments=$att, role=$role WHERE id=$id AND chat_id=$chat
+                tps=$tps, elapsed_ms=$elapsed, attachments=$att, role=$role, created_at=$created
+                WHERE id=$id AND chat_id=$chat
             """;
         AddMessageParams(cmd, message);
         await cmd.ExecuteNonQueryAsync(ct);

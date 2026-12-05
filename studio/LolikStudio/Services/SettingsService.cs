@@ -20,6 +20,12 @@ public sealed class AppSettings
     public bool RedactLogs { get; set; } = true;
     public bool ShareDiagnostics { get; set; } = false;
     public bool SaveReasoning { get; set; } = true;
+
+    /// <summary>
+    /// Full local API key, persisted so the GUI can authenticate its own loopback
+    /// `/v1/*` requests after a restart. Never logged or displayed in the UI.
+    /// </summary>
+    public string LocalApiKey { get; set; } = "";
 }
 
 public sealed class SettingsService

@@ -20,6 +20,7 @@ public static class ThemeService
         ["Color.Accent2"] = "#22C55E",
         ["Color.AccentSoft"] = "#1B4A31",
         ["Color.Danger"] = "#EF4444",
+        ["Color.DangerSoft"] = "#33EF4444",
         ["Color.Warn"] = "#F59E0B",
         ["Color.Ok"] = "#3DDC84",
         ["Color.CodeBg"] = "#0B110E",
@@ -49,6 +50,7 @@ public static class ThemeService
         ["Color.Accent"] = "#4AE38F",
         ["Color.Accent2"] = "#2EDB77",
         ["Color.AccentSoft"] = "#234C37",
+        ["Color.DangerSoft"] = "#40F87171",
         ["Color.CodeBg"] = "#101512",
         ["Color.CodeHeaderBg"] = "#161E19",
         ["Color.InlineCodeBg"] = "#28352D",
@@ -59,6 +61,9 @@ public static class ThemeService
     };
 
     public static string[] AvailableThemes { get; } = { "dark", "graphite" };
+
+    /// <summary>Raised after the resource brushes were replaced, so custom-drawn content can re-render.</summary>
+    public static event EventHandler? ThemeChanged;
 
     public static void Apply(string theme)
     {
@@ -76,5 +81,6 @@ public static class ThemeService
             res[brushKey] = brush;
         }
         Log.Info($"Theme applied: {(palette == Graphite ? "graphite" : "dark")}");
+        ThemeChanged?.Invoke(null, EventArgs.Empty);
     }
 }

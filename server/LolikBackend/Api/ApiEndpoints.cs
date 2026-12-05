@@ -11,7 +11,7 @@ namespace LolikBackend.Api;
 
 public static class ApiEndpoints
 {
-    private const string Version = "0.1.0";
+    private const string Version = "1.0.0";
     private static readonly DateTime StartedAt = DateTime.UtcNow;
 
     public static void Map(WebApplication app)
@@ -69,15 +69,23 @@ public static class ApiEndpoints
             LlamaSupervisor supervisor,
             CancellationToken ct) =>
         {
-            var model = catalog.Find(request.ModelId)
-                        ?? catalog.Find(settings.Snapshot().ActiveModelId)
+            ModelInfo? model;
+            if (!string.IsNullOrWhiteSpace(request.ModelId))
+            {
+                model = catalog.Find(request.ModelId)
+                        ?? throw new KeyNotFoundException($"Model '{request.ModelId}' was not found.");
+            }
+            else
+            {
+                model = catalog.Find(settings.Snapshot().ActiveModelId)
                         ?? catalog.FirstDownloaded()
                         ?? throw new InvalidOperationException("No model found. Scan or import a GGUF first.");
+            }
 
             Profile? profile = null;
             if (!string.IsNullOrWhiteSpace(request.ProfileId))
                 profile = profiles.Get(request.ProfileId!)
-                          ?? throw new InvalidOperationException($"Profile '{request.ProfileId}' not found.");
+                          ?? throw new KeyNotFoundException($"Profile '{request.ProfileId}' not found.");
             else
                 profile = profiles.List().FirstOrDefault(p => p.ModelId == model.Id);
 
@@ -113,16 +121,15 @@ public static class ApiEndpoints
 
         app.MapPost("/api/profiles", (Profile profile, ProfileStore profiles) =>
         {
-            if (string.IsNullOrWhiteSpace(profile.Id))
-                profile.Id = Slug.From($"{profile.ModelId}-{profile.Name}");
-            if (string.IsNullOrWhiteSpace(profile.CreatedAt))
-                profile.CreatedAt = DateTimeOffset.UtcNow.ToString("O");
+            NormalizeProfile(profile, null);
             return Results.Ok(profiles.Upsert(profile));
         });
 
         app.MapPut("/api/profiles/{id}", (string id, Profile profile, ProfileStore profiles) =>
         {
+            var existing = profiles.Get(id);
             profile.Id = id;
+            NormalizeProfile(profile, existing);
             return Results.Ok(profiles.Upsert(profile));
         });
 
@@ -140,9 +147,9 @@ public static class ApiEndpoints
             LlamaSupervisor supervisor,
             CancellationToken ct) =>
         {
-            var profile = profiles.Get(id) ?? throw new InvalidOperationException($"Profile '{id}' not found.");
-            var model = catalog.Find(profile.ModelId) ?? catalog.FirstDownloaded()
-                        ?? throw new InvalidOperationException("Model for this profile was not found.");
+            var profile = profiles.Get(id) ?? throw new KeyNotFoundException($"Profile '{id}' not found.");
+            var model = catalog.Find(profile.ModelId)
+                        ?? throw new KeyNotFoundException($"Model '{profile.ModelId}' for this profile was not found.");
             var result = await supervisor.StartAsync(model.Path, profile.Args, model.Id, profile.Id, ct);
             settings.Update(s =>
             {
@@ -318,20 +325,66 @@ public static class ApiEndpoints
             log.SetRedaction(updated.Privacy.RedactLogs);
             return Results.Ok(updated);
         });
+
+        // ---- Loopback /v1 convenience -------------------------------------
+        // The GUI and local tools use the same control host for OpenAI calls. The proxy applies
+        // exactly the same API-key check and single-generation queue as the public listener.
+        app.Map("/v1", (HttpContext ctx, ProxyHandler proxy) => proxy.HandleAsync(ctx));
+        app.Map("/v1/{**rest}", (HttpContext ctx, ProxyHandler proxy) => proxy.HandleAsync(ctx));
     }
 
-    private static ProfileArgs DefaultArgs(ModelInfo model) => new()
+    private static readonly HashSet<string> AllowedProfileModes = new(StringComparer.OrdinalIgnoreCase)
     {
-        NGpuLayers = 99,
-        Threads = Math.Max(2, Environment.ProcessorCount / 2),
-        Batch = 2048,
-        Ubatch = 512,
-        ContextSize = Math.Min(model.ContextLength ?? 8192, 8192),
-        CacheTypeK = "q8_0",
-        CacheTypeV = "q8_0",
-        FlashAttn = "on",
-        Mmap = true,
+        "stable", "balanced", "turbo", "experimental", "lowmem",
     };
+
+    private static void NormalizeProfile(Profile profile, Profile? existing)
+    {
+        if (string.IsNullOrWhiteSpace(profile.ModelId))
+            throw new ArgumentException("modelId is required.");
+
+        profile.Mode = string.IsNullOrWhiteSpace(profile.Mode)
+            ? "balanced"
+            : profile.Mode.Trim().ToLowerInvariant();
+        if (!AllowedProfileModes.Contains(profile.Mode))
+            throw new ArgumentException(
+                $"mode '{profile.Mode}' is not valid. Allowed: stable, balanced, turbo, experimental, lowmem.");
+
+        profile.Name = string.IsNullOrWhiteSpace(profile.Name)
+            ? char.ToUpperInvariant(profile.Mode[0]) + profile.Mode[1..]
+            : profile.Name.Trim();
+
+        if (string.IsNullOrWhiteSpace(profile.Id))
+            profile.Id = Slug.From($"{profile.ModelId}-{profile.Name}");
+        if (string.IsNullOrWhiteSpace(profile.CreatedAt))
+            profile.CreatedAt = existing?.CreatedAt ?? DateTimeOffset.UtcNow.ToString("O");
+
+        profile.Args ??= new ProfileArgs();
+        // Reuse the launcher's validator so an invalid profile is rejected at save time.
+        ProfileArgsBuilder.Build("model.gguf", profile.Args, 8081);
+    }
+
+    private static ProfileArgs DefaultArgs(ModelInfo model)
+    {
+        // Product default measured on this box: 64k context costs only ~2 t/s versus 8k,
+        // and the layer split is chosen from the VRAM that is actually free right now.
+        var context = Math.Min(model.ContextLength ?? 65536, 65536);
+        var blocks = int.TryParse(model.BlockCount, out var parsed) && parsed > 0 ? parsed : 41;
+        return new ProfileArgs
+        {
+            NGpuLayers = 99,
+            // measured on 6C/12T: 10 threads beats 6 and 12
+            Threads = Math.Max(2, Environment.ProcessorCount - 2),
+            NCpuMoe = VramBudget.SuggestNCpuMoe(blocks, context),
+            Batch = 2048,
+            Ubatch = 512,
+            ContextSize = context,
+            CacheTypeK = "q8_0",
+            CacheTypeV = "q8_0",
+            FlashAttn = "on",
+            Mmap = true,
+        };
+    }
 
     private static void CopySettings(AppSettings from, AppSettings to)
     {

@@ -6,8 +6,38 @@ namespace LolikBackend.Storage;
 /// </summary>
 public static class AppPaths
 {
-    public const string DefaultModelDir = @"E:\lolik LLM\models";
-    public const string DefaultLlamaPath = @"E:\lolik LLM\core\build\bin\llama-server.exe";
+    /// <summary>
+    /// Defaults follow the layout of the folder the backend was started from, so the portable
+    /// bundle (<c>backend\LolikBackend.exe</c>, <c>engine\llama-server.exe</c>, <c>models\</c>)
+    /// works when copied to another drive. The development tree is used as a fallback.
+    /// </summary>
+    public static string DefaultModelDir { get; } = ResolveDefaultModelDir();
+
+    public static string DefaultLlamaPath { get; } = ResolveDefaultLlamaPath();
+
+    private static string ResolveDefaultModelDir()
+    {
+        try
+        {
+            var beside = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "models"));
+            if (Directory.Exists(beside)) return beside;
+        }
+        catch { /* fall through */ }
+
+        return @"E:\lolik LLM\models";
+    }
+
+    private static string ResolveDefaultLlamaPath()
+    {
+        try
+        {
+            var beside = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "engine", "llama-server.exe"));
+            if (File.Exists(beside)) return beside;
+        }
+        catch { /* fall through */ }
+
+        return @"E:\lolik LLM\core\build\bin\llama-server.exe";
+    }
 
     public static string Root { get; } = ResolveRoot();
 

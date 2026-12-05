@@ -142,7 +142,7 @@
                                     </Border>
                                     <Border Style="{StaticResource Chip}"
                                             Visibility="{Binding Dto.Multimodal, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock Text="multimodal" Style="{StaticResource ChipText}"
+                                        <TextBlock Text="{loc:Loc multimodal}" Style="{StaticResource ChipText}"
                                                    Foreground="{DynamicResource Brush.Accent}" />
                                     </Border>
                                 </WrapPanel>
@@ -299,7 +299,7 @@
                                     </Border>
                                     <Border Style="{StaticResource Chip}"
                                             Visibility="{Binding Entry.Multimodal, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock Text="multimodal" Style="{StaticResource ChipText}"
+                                        <TextBlock Text="{loc:Loc multimodal}" Style="{StaticResource ChipText}"
                                                    Foreground="{DynamicResource Brush.Accent}" />
                                     </Border>
                                 </WrapPanel>

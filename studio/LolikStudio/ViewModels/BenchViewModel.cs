@@ -279,35 +279,45 @@ public sealed class BenchViewModel : ObservableObject, IActivatable, IDisposable
         }
     }
 
+    private bool _polling;
+
     private async Task PollRunAsync()
     {
-        if (string.IsNullOrWhiteSpace(_currentRunId)) return;
-        _pollCount++;
-
-        var root = await _api.GetAsync<JsonElement>($"/api/bench/runs/{Uri.EscapeDataString(_currentRunId)}");
-        if (root.ValueKind is JsonValueKind.Array or JsonValueKind.Object)
+        if (_polling || string.IsNullOrWhiteSpace(_currentRunId)) return;
+        _polling = true;
+        try
         {
-            var results = ExtractResults(root);
-            if (results.Count > 0)
+            _pollCount++;
+
+            var root = await _api.GetAsync<JsonElement>($"/api/bench/runs/{Uri.EscapeDataString(_currentRunId)}");
+            if (root.ValueKind is JsonValueKind.Array or JsonValueKind.Object)
             {
-                ApplyResults(results);
+                var results = ExtractResults(root);
+                if (results.Count > 0)
+                {
+                    ApplyResults(results);
+                    _pollTimer.Stop();
+                    IsRunning = false;
+                    Status = L.T("bench_done");
+                    await LoadRunsAsync();
+                    return;
+                }
+            }
+
+            if ((DateTime.UtcNow - _runStarted).TotalMinutes > 12)
+            {
                 _pollTimer.Stop();
                 IsRunning = false;
-                Status = L.T("bench_done");
-                await LoadRunsAsync();
+                Status = L.T("bench_timeout");
                 return;
             }
-        }
 
-        if ((DateTime.UtcNow - _runStarted).TotalMinutes > 12)
+            Status = L.F("bench_in_progress", (int)(DateTime.UtcNow - _runStarted).TotalSeconds);
+        }
+        finally
         {
-            _pollTimer.Stop();
-            IsRunning = false;
-            Status = L.T("bench_timeout");
-            return;
+            _polling = false;
         }
-
-        Status = L.F("bench_in_progress", (int)(DateTime.UtcNow - _runStarted).TotalSeconds);
     }
 
     private static List<JsonElement> ExtractResults(JsonElement root)

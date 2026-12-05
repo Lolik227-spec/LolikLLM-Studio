@@ -42,6 +42,7 @@ public sealed class AutoTuneEngine
     private readonly LogHub _log;
 
     private bool _running;
+    private bool _starting;
     private CancellationTokenSource? _cts;
     private AutoTuneStatusDto _status = new();
     private DateTime _startedAt;
@@ -68,64 +69,75 @@ public sealed class AutoTuneEngine
         ModelInfo model;
         lock (_lock)
         {
-            if (_running) throw new InvalidOperationException("AutoTune is already running.");
+            if (_running || _starting) throw new InvalidOperationException("AutoTune is already running.");
+            _starting = true;
+        }
+
+        try
+        {
             model = _models.Find(request.ModelId) ?? _models.FirstDownloaded()
                     ?? throw new InvalidOperationException("No GGUF models found. Scan or import a model first.");
+
+            if (!File.Exists(model.Path))
+                throw new FileNotFoundException($"Model file not found: {model.Path}");
+
+            var modes = (request.Modes ?? new List<string> { "balanced" })
+                .Select(m => m.Trim().ToLowerInvariant())
+                .Where(m => AllowedModes.Contains(m))
+                .Distinct()
+                .ToList();
+            if (modes.Count == 0) modes.Add("balanced");
+
+            var budgetSec = Math.Clamp(request.BudgetShortSec ?? 90, 15, 600);
+            var maxTrials = Math.Clamp(request.MaxTrials ?? 24, 1, 64);
+
+            var gpu = await _gpu.QueryAsync(ct).ConfigureAwait(false);
+            long? freeVram = gpu.VramTotalMb is { } total && gpu.VramUsedMb is { } used
+                ? Math.Max(0, total - used)
+                : null;
+
+            var draft = FindDraftModel(model);
+            var candidates = ProfileSearchSpace.Build(model, modes, freeVram, draft?.Path,
+                Environment.ProcessorCount, maxPerMode: 4);
+            if (candidates.Count == 0)
+                throw new InvalidOperationException("Search space produced no candidates.");
+            if (candidates.Count > maxTrials) candidates = candidates.Take(maxTrials).ToList();
+
+            var status = new AutoTuneStatusDto
+            {
+                Running = true,
+                Phase = "starting",
+                TrialIndex = 0,
+                TrialTotal = candidates.Count,
+                ModelId = model.Id,
+                BudgetSec = budgetSec,
+            };
+            AddLog(status, $"Model {model.Name} ({model.SizeBytes / (1024.0 * 1024.0):0} MiB), modes: {string.Join(", ", modes)}");
+            AddLog(status, freeVram is { } free
+                ? $"Free VRAM {free} MiB; CPU-expert estimate: {ProfileSearchSpace.EstimateCpuMoe(model, freeVram)?.ToString() ?? "dense"}"
+                : "VRAM telemetry unavailable; CPU-expert estimate uses model size only");
+            if (draft is not null) AddLog(status, $"Draft model available: {draft.Name}");
+
+            var cts = new CancellationTokenSource();
+            lock (_lock)
+            {
+                _cts = cts;
+                _running = true;
+                _starting = false;
+                _status = status;
+                _startedAt = DateTime.UtcNow;
+                _budgetSec = budgetSec;
+            }
+
+            _log.Info("backend", $"AutoTune started for {model.Id} ({candidates.Count} trials).");
+            _ = Task.Run(() => RunAsync(model, candidates, budgetSec, cts.Token), CancellationToken.None);
+            return Snapshot();
         }
-
-        if (!File.Exists(model.Path))
-            throw new FileNotFoundException($"Model file not found: {model.Path}");
-
-        var modes = (request.Modes ?? new List<string> { "balanced" })
-            .Select(m => m.Trim().ToLowerInvariant())
-            .Where(m => AllowedModes.Contains(m))
-            .Distinct()
-            .ToList();
-        if (modes.Count == 0) modes.Add("balanced");
-
-        var budgetSec = Math.Clamp(request.BudgetShortSec ?? 90, 15, 600);
-        var maxTrials = Math.Clamp(request.MaxTrials ?? 24, 1, 64);
-
-        var gpu = await _gpu.QueryAsync(ct).ConfigureAwait(false);
-        long? freeVram = gpu.VramTotalMb is { } total && gpu.VramUsedMb is { } used
-            ? Math.Max(0, total - used)
-            : null;
-
-        var draft = FindDraftModel(model);
-        var candidates = ProfileSearchSpace.Build(model, modes, freeVram, draft?.Path,
-            Environment.ProcessorCount, maxPerMode: 4);
-        if (candidates.Count == 0)
-            throw new InvalidOperationException("Search space produced no candidates.");
-        if (candidates.Count > maxTrials) candidates = candidates.Take(maxTrials).ToList();
-
-        var status = new AutoTuneStatusDto
+        catch
         {
-            Running = true,
-            Phase = "starting",
-            TrialIndex = 0,
-            TrialTotal = candidates.Count,
-            ModelId = model.Id,
-            BudgetSec = budgetSec,
-        };
-        AddLog(status, $"Model {model.Name} ({model.SizeBytes / (1024.0 * 1024.0):0} MiB), modes: {string.Join(", ", modes)}");
-        AddLog(status, freeVram is { } free
-            ? $"Free VRAM {free} MiB; CPU-expert estimate: {ProfileSearchSpace.EstimateCpuMoe(model, freeVram)?.ToString() ?? "dense"}"
-            : "VRAM telemetry unavailable; CPU-expert estimate uses model size only");
-        if (draft is not null) AddLog(status, $"Draft model available: {draft.Name}");
-
-        var cts = new CancellationTokenSource();
-        lock (_lock)
-        {
-            _cts = cts;
-            _running = true;
-            _status = status;
-            _startedAt = DateTime.UtcNow;
-            _budgetSec = budgetSec;
+            lock (_lock) _starting = false;
+            throw;
         }
-
-        _log.Info("backend", $"AutoTune started for {model.Id} ({candidates.Count} trials).");
-        _ = Task.Run(() => RunAsync(model, candidates, budgetSec, cts.Token), CancellationToken.None);
-        return Snapshot();
     }
 
     public AutoTuneStatusDto Status()
@@ -316,12 +328,17 @@ public sealed class AutoTuneEngine
         {
             _supervisor.SetBusy(false);
             try { await _supervisor.StopAsync(CancellationToken.None).ConfigureAwait(false); } catch { }
+            CancellationTokenSource? toDispose;
             lock (_lock)
             {
                 _running = false;
+                _starting = false;
                 if (_status.Phase is not ("done" or "cancelled" or "error"))
                     _status.Phase = "idle";
+                toDispose = _cts;
+                _cts = null;
             }
+            try { toDispose?.Dispose(); } catch { }
         }
     }
 

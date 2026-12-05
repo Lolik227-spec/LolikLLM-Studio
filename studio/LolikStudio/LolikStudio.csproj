@@ -9,13 +9,15 @@
     <RootNamespace>LolikStudio</RootNamespace>
     <AssemblyName>LolikStudio</AssemblyName>
     <ApplicationIcon></ApplicationIcon>
-    <Version>0.1.0</Version>
+    <Version>1.0.0</Version>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
+    <!-- Pulls the patched native SQLite build; 2.1.11 is flagged by NU1903. -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
   </ItemGroup>
 
   <ItemGroup>

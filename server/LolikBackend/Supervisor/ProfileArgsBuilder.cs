@@ -40,6 +40,8 @@ public static class ProfileArgsBuilder
             "--jinja",
             "--metrics",
             "--no-webui",
+            // one slot: idle slots add a full expert pass each decode step and cut throughput 2-4x
+            "--parallel", "1",
         };
 
         if (args.ContextSize is { } context)
@@ -108,8 +110,13 @@ public static class ProfileArgsBuilder
             argv.Add(flashAttn.Trim().ToLowerInvariant());
         }
 
-        // mmap is llama-server's default; only the opt-out needs to be forwarded.
-        if (args.Mmap == false) argv.Add("--no-mmap");
+        // This llama.cpp build has no --no-mmap; mmap is the default and an explicit
+        // "none" loading mode is the supported opt-out.
+        if (args.Mmap == false)
+        {
+            argv.Add("--load-mode");
+            argv.Add("none");
+        }
 
         if (!string.IsNullOrWhiteSpace(args.SpecType))
         {

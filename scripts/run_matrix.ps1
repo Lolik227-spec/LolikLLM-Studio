@@ -16,8 +16,8 @@ $configs = @(
     @{ n='e3-ncmoe30';        a=@('--n-cpu-moe','30'); t=6;  b=2048; ub=512 },
     @{ n='e4-ncmoe40-t8';     a=@('--n-cpu-moe','40'); t=8;  b=2048; ub=512 },
     @{ n='e5-ncmoe40-t12';    a=@('--n-cpu-moe','40'); t=12; b=2048; ub=512 },
-    @{ n='e6-ncmoe40-nommap'; a=@('--n-cpu-moe','40','--no-mmap'); t=6; b=2048; ub=512 },
-    @{ n='e7-ncmoe36-nommap'; a=@('--n-cpu-moe','36','--no-mmap'); t=6; b=2048; ub=512 }
+    @{ n='e6-ncmoe40-nommap'; a=@('--n-cpu-moe','40','--load-mode','none'); t=6; b=2048; ub=512 },
+    @{ n='e7-ncmoe36-nommap'; a=@('--n-cpu-moe','36','--load-mode','none'); t=6; b=2048; ub=512 }
 )
 
 foreach ($c in $configs) {

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using LolikStudio.Infrastructure;
@@ -64,7 +65,11 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
         }
     }
     public bool Lan { get => _lan; set { if (Set(ref _lan, value)) OnPropertyChanged(nameof(LanWarning)); } }
-    public bool RequireKey { get => _requireKey; set => Set(ref _requireKey, value); }
+    public bool RequireKey
+    {
+        get => _requireKey;
+        set { if (Set(ref _requireKey, value)) OnPropertyChanged(nameof(AuthText)); }
+    }
     public string? MaskedKey { get => _maskedKey; private set { if (Set(ref _maskedKey, value)) OnPropertyChanged(nameof(KeyDisplay)); } }
     public string KeyDisplay => string.IsNullOrWhiteSpace(_maskedKey) ? L.T("key_not_generated") : _maskedKey!;
     public bool HasFullKey => !string.IsNullOrWhiteSpace(_fullKey);
@@ -239,12 +244,17 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
         if (status != null)
         {
             IsRunning = status.Enabled;
-            Port = status.Port > 0 ? status.Port : Port;
-            Lan = status.Lan;
-            RequireKey = status.AuthRequired;
-            _baseUrl = $"http://127.0.0.1:{status.Port}/v1";
-            OnPropertyChanged(nameof(BaseUrl));
-            OnPropertyChanged(nameof(UiBaseUrl));
+            // While stopped the server reports stale defaults; do not overwrite the
+            // port/LAN/auth choices the user is currently editing.
+            if (status.Enabled)
+            {
+                Port = status.Port > 0 ? status.Port : Port;
+                Lan = status.Lan;
+                RequireKey = status.AuthRequired;
+                _baseUrl = $"http://127.0.0.1:{status.Port}/v1";
+                OnPropertyChanged(nameof(BaseUrl));
+                OnPropertyChanged(nameof(UiBaseUrl));
+            }
         }
 
         var health = await _api.CheckHealthAsync();
@@ -263,6 +273,37 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
         var key = await _api.GetAsync<ApiKeyResponse>("/api/apikey");
         if (key != null && !string.IsNullOrWhiteSpace(key.Masked))
             MaskedKey = key.Masked;
+
+        // The full key lives only on disk; load it so snippets are copy-ready and starting
+        // the server reuses the existing key instead of silently rotating it.
+        if (string.IsNullOrWhiteSpace(_fullKey))
+        {
+            _fullKey = ReadStoredKey();
+            if (!string.IsNullOrWhiteSpace(_fullKey))
+            {
+                ControlApi.SetApiKey(_fullKey);
+                OnPropertyChanged(nameof(HasFullKey));
+                OnPropertyChanged(nameof(FullKeyDisplay));
+                OnPropertyChanged(nameof(SnippetText));
+            }
+        }
+    }
+
+    private static string? ReadStoredKey()
+    {
+        try
+        {
+            var path = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "LolikLLM", "apikey.txt");
+            if (!File.Exists(path)) return null;
+            var key = File.ReadAllText(path).Trim();
+            return key.Length == 0 ? null : key;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private async Task StartAsync()
@@ -275,6 +316,7 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
             string apiKey = "";
             if (RequireKey)
             {
+                if (string.IsNullOrWhiteSpace(_fullKey)) _fullKey = ReadStoredKey();
                 if (string.IsNullOrWhiteSpace(_fullKey))
                 {
                     var generated = await _api.PostAsync<ApiKeyResponse>("/api/apikey/rotate");
@@ -283,6 +325,7 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
                     OnPropertyChanged(nameof(HasFullKey));
                     OnPropertyChanged(nameof(FullKeyDisplay));
                 }
+                if (!string.IsNullOrWhiteSpace(_fullKey)) ControlApi.SetApiKey(_fullKey);
                 apiKey = _fullKey ?? "";
             }
 
@@ -299,7 +342,7 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
             _ctx.Settings.Save();
             OnPropertyChanged(nameof(SnippetText));
         }
-        catch (ControlApiException ex)
+        catch (Exception ex)
         {
             Status = L.T("server_start_failed") + " " + ex.Message;
         }
@@ -315,6 +358,7 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
             Status = ok ? L.T("server_stopped_status") : L.T("server_stop_failed");
             await LoadStatusAsync();
         }
+        catch (Exception ex) { Status = ex.Message; }
         finally { IsBusy = false; }
     }
 
@@ -328,6 +372,7 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
             if (key?.ApiKey != null)
             {
                 _fullKey = key.ApiKey;
+                ControlApi.SetApiKey(_fullKey);
                 MaskedKey = string.IsNullOrWhiteSpace(key.Masked) ? MaskFromKey(_fullKey) : key.Masked;
                 OnPropertyChanged(nameof(HasFullKey));
                 OnPropertyChanged(nameof(FullKeyDisplay));
@@ -336,7 +381,7 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
             }
             else Status = L.T("key_rotate_failed");
         }
-        catch (ControlApiException ex) { Status = ex.Message; }
+        catch (Exception ex) { Status = ex.Message; }
         finally { IsBusy = false; }
     }
 

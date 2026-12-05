@@ -53,14 +53,29 @@ public sealed class BarChart : FrameworkElement
     public BarChart()
     {
         IsHitTestVisible = false;
+        Loaded += (_, _) => Attach(ItemsSource);
+        Unloaded += (_, _) => Detach();
+    }
+
+    private void Attach(IEnumerable? source)
+    {
+        Detach();
+        if (!IsLoaded) return;
+        _observable = source as INotifyCollectionChanged;
+        if (_observable != null) _observable.CollectionChanged += OnCollectionChanged;
+    }
+
+    private void Detach()
+    {
+        if (_observable == null) return;
+        _observable.CollectionChanged -= OnCollectionChanged;
+        _observable = null;
     }
 
     private static void OnItemsChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         var chart = (BarChart)d;
-        if (chart._observable != null) chart._observable.CollectionChanged -= chart.OnCollectionChanged;
-        chart._observable = e.NewValue as INotifyCollectionChanged;
-        if (chart._observable != null) chart._observable.CollectionChanged += chart.OnCollectionChanged;
+        chart.Attach(e.NewValue as IEnumerable);
         chart.InvalidateMeasure();
         chart.InvalidateVisual();
     }

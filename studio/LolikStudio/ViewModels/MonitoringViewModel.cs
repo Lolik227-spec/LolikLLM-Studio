@@ -49,7 +49,6 @@ public sealed class MonitoringViewModel : ObservableObject, IActivatable, IDispo
     private string _lastUpdateText = "";
     private string _serverStatusText = "n/a";
     private SystemResponse? _system;
-    private bool _isActive;
 
     public ObservableCollection<MetricCardViewModel> Cards { get; } = new();
 
@@ -127,7 +126,6 @@ public sealed class MonitoringViewModel : ObservableObject, IActivatable, IDispo
 
     public async Task OnActivatedAsync()
     {
-        _isActive = true;
         _system = await _api.GetAsync<SystemResponse>("/api/system");
         OnPropertyChanged(nameof(GpuName));
         OnPropertyChanged(nameof(VramTotalText));
@@ -138,7 +136,6 @@ public sealed class MonitoringViewModel : ObservableObject, IActivatable, IDispo
 
     public void OnDeactivated()
     {
-        _isActive = false;
         Stop();
     }
 

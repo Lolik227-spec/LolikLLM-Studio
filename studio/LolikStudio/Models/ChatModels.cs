@@ -13,7 +13,7 @@ public sealed class ChatSession
     public double TopP { get; set; } = 0.95;
     public int TopK { get; set; } = 40;
     public int MaxTokens { get; set; } = 1024;
-    public int ContextSize { get; set; } = 8192;
+    public int ContextSize { get; set; } = 65536;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }

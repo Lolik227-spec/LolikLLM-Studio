@@ -8,7 +8,7 @@ if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 New-Item -ItemType Directory -Force -Path $dist, "$dist\backend", "$dist\engine", "$dist\config", "$dist\models" | Out-Null
 
 Write-Host '== publish backend =='
-dotnet publish (Join-Path $root 'server\LolikBackend\LolikBackend.csproj') -c Release -r win-x64 --self-contained false -o "$dist\backend" | Out-Host
+dotnet publish (Join-Path $root 'server\LolikBackend\LolikBackend.csproj') -c Release -r win-x64 --self-contained true -o "$dist\backend" | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'backend publish failed' }
 
 Write-Host '== publish GUI =='

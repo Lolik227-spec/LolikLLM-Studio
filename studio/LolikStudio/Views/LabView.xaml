@@ -87,27 +87,27 @@
                                             <WrapPanel Margin="0,7,0,0">
                                                 <Border Style="{StaticResource Chip}">
                                                     <TextBlock Style="{StaticResource ChipText}">
-                                                        <Run Text="Decode " /><Run Text="{Binding DecodeText, Mode=OneWay}" />
+                                                        <Run Text="{loc:Loc lbl_decode}" /><Run Text=" " /><Run Text="{Binding DecodeText, Mode=OneWay}" />
                                                     </TextBlock>
                                                 </Border>
                                                 <Border Style="{StaticResource Chip}">
                                                     <TextBlock Style="{StaticResource ChipText}">
-                                                        <Run Text="Prefill " /><Run Text="{Binding PrefillText, Mode=OneWay}" />
+                                                        <Run Text="{loc:Loc lbl_prefill}" /><Run Text=" " /><Run Text="{Binding PrefillText, Mode=OneWay}" />
                                                     </TextBlock>
                                                 </Border>
                                                 <Border Style="{StaticResource Chip}">
                                                     <TextBlock Style="{StaticResource ChipText}">
-                                                        <Run Text="TTFT " /><Run Text="{Binding TtftText, Mode=OneWay}" />
+                                                        <Run Text="{loc:Loc lbl_ttft}" /><Run Text=" " /><Run Text="{Binding TtftText, Mode=OneWay}" />
                                                     </TextBlock>
                                                 </Border>
                                                 <Border Style="{StaticResource Chip}">
                                                     <TextBlock Style="{StaticResource ChipText}">
-                                                        <Run Text="Accept " /><Run Text="{Binding AcceptText, Mode=OneWay}" />
+                                                        <Run Text="{loc:Loc lbl_accept}" /><Run Text=" " /><Run Text="{Binding AcceptText, Mode=OneWay}" />
                                                     </TextBlock>
                                                 </Border>
                                                 <Border Style="{StaticResource Chip}">
                                                     <TextBlock Style="{StaticResource ChipText}">
-                                                        <Run Text="VRAM " /><Run Text="{Binding VramText, Mode=OneWay}" />
+                                                        <Run Text="{loc:Loc lbl_vram}" /><Run Text=" " /><Run Text="{Binding VramText, Mode=OneWay}" />
                                                     </TextBlock>
                                                 </Border>
                                             </WrapPanel>

@@ -233,6 +233,7 @@ public static class MarkdownRenderer
         CodeTokenKind.String => UiTheme.Get("Brush.CodeString", "#9ECE6A"),
         CodeTokenKind.Comment => UiTheme.Get("Brush.CodeComment", "#6C7F74"),
         CodeTokenKind.Number => UiTheme.Get("Brush.CodeNumber", "#F0A868"),
+        CodeTokenKind.Type => UiTheme.Get("Brush.CodeString", "#9ECE6A"),
         _ => UiTheme.Get("Brush.CodeText", "#D5E4DA")
     };
 

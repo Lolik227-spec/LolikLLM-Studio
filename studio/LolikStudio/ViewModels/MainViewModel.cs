@@ -126,7 +126,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string BackendStatusText { get => _backendStatusText; private set => Set(ref _backendStatusText, value); }
 
     public string BackendVersionText => string.IsNullOrWhiteSpace(_backendVersion) ? "" : "v" + _backendVersion;
-    public string AppVersion => "0.1.0";
+    public string AppVersion => "1.0.0";
     public string FooterText => $"{L.T("app_name")} · {L.T("app_tagline")}";
     public bool IsBusy { get => _isBusy; private set => Set(ref _isBusy, value); }
 
@@ -137,15 +137,74 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IsBusy = true;
         try
         {
-            await PollHealthAsync(silent: false);
-            try { await _ctx.Models.RefreshAsync(); } catch (Exception ex) { Log.Warn("Model refresh failed: " + ex.Message); }
+            // A desktop shortcut only starts the studio, so bring the backend up first
+            // (or explain why it is offline) before the regular health polling begins.
+            var backendReady = await EnsureBackendAsync();
+            await PollHealthAsync(silent: backendReady);
+            // Navigate immediately so the window is never blank while a slow/offline
+            // backend is being probed; the model list arrives through ModelCatalog.Changed.
             SelectedNav = NavItems.First();
             _healthTimer.Start();
+            try { await _ctx.Models.RefreshAsync(); } catch (Exception ex) { Log.Warn("Model refresh failed: " + ex.Message); }
         }
         finally
         {
             IsBusy = false;
         }
+    }
+
+    /// <summary>
+    /// Starts LolikBackend.exe when the configured backend is unreachable, waits for
+    /// <c>/api/health</c> for up to 25 s, and reports progress through <see cref="BackendStatusText"/>.
+    /// Never starts anything for a non-loopback backend URL and never blocks the UI thread.
+    /// </summary>
+    private async Task<bool> EnsureBackendAsync()
+    {
+        BackendStatusText = L.T("status_checking");
+        if (await _api.CheckHealthAsync() != null) return true;
+
+        if (!IsLoopbackBackend())
+        {
+            BackendStatusText = L.T("backend_offline_hint");
+            return false;
+        }
+
+        var exe = BackendLauncher.Locate();
+        if (exe == null)
+        {
+            BackendStatusText = L.T("backend_offline_hint");
+            Log.Warn("LolikBackend.exe was not found; staying offline");
+            return false;
+        }
+
+        BackendStatusText = L.T("starting_engine");
+        if (!BackendLauncher.TryStart(exe, LaunchControlPort()))
+        {
+            BackendStatusText = L.T("backend_offline_hint");
+            return false;
+        }
+
+        if (await BackendLauncher.WaitHealthyAsync(TimeSpan.FromSeconds(25)))
+        {
+            IsBackendOnline = true;
+            return true;
+        }
+
+        BackendStatusText = L.T("backend_offline_hint");
+        Log.Warn("The backend did not answer /api/health within 25 s");
+        return false;
+    }
+
+    private bool IsLoopbackBackend()
+    {
+        if (!Uri.TryCreate(_api.BaseUrl, UriKind.Absolute, out var uri)) return true;
+        return uri.IsLoopback || uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private int LaunchControlPort()
+    {
+        if (Uri.TryCreate(_api.BaseUrl, UriKind.Absolute, out var uri) && uri.Port > 0) return uri.Port;
+        return 8090;
     }
 
     private async Task PollHealthAsync(bool silent)

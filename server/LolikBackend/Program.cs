@@ -74,7 +74,6 @@ app.Use(async (ctx, next) =>
         var status = ex switch
         {
             ArgumentException => StatusCodes.Status400BadRequest,
-            ArgumentOutOfRangeException => StatusCodes.Status400BadRequest,
             FileNotFoundException => StatusCodes.Status404NotFound,
             DirectoryNotFoundException => StatusCodes.Status404NotFound,
             KeyNotFoundException => StatusCodes.Status404NotFound,
@@ -105,7 +104,7 @@ app.MapGet("/", () =>
     return Results.Ok(new
     {
         service = "LolikBackend",
-        version = "0.1.0",
+        version = "1.0.0",
         testMode = runtime.TestMode,
         control = $"http://127.0.0.1:{controlPort}",
         publicApi = $"http://127.0.0.1:{current.PublicApiPort}/v1",

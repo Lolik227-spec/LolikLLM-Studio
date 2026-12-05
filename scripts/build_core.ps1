@@ -67,7 +67,10 @@ if (-not $NoCuda) {
 
 # --- CUDA toolkit ----------------------------------------------------------
 if (-not $NoCuda) {
+    # prefer the portable toolkit unpacked from NVIDIA redist archives (no system changes)
+    $portable = Join-Path $tools 'cuda-13.5'
     $cudaRoot = @(
+        $(if (Test-Path (Join-Path $portable 'bin\nvcc.exe')) { $portable }),
         (Get-ChildItem 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v*' -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1).FullName,
         $env:CUDA_PATH
     ) | Where-Object { $_ -and (Test-Path (Join-Path $_ 'bin\nvcc.exe')) } | Select-Object -First 1
@@ -85,4 +88,15 @@ cmd /c $cmd
 if ($LASTEXITCODE -ne 0) { throw "build failed ($LASTEXITCODE)" }
 
 Get-ChildItem (Join-Path $build 'bin') -Filter '*.exe' | ForEach-Object { "{0}  {1:N0} KB" -f $_.Name, ($_.Length/1KB) }
+
+# CUDA runtime DLLs must sit next to the binaries in a portable layout
+if (-not $NoCuda -and $cudaRoot) {
+    $rtDirs = @((Join-Path $cudaRoot 'bin\x64'), (Join-Path $cudaRoot 'bin')) | Where-Object { Test-Path $_ }
+    $rtDlls = foreach ($d in $rtDirs) { Get-ChildItem $d -Filter '*.dll' -ErrorAction SilentlyContinue }
+    $rtDlls | Sort-Object Name -Unique | ForEach-Object {
+        try { Copy-Item $_.FullName (Join-Path $build 'bin') -Force -ErrorAction Stop }
+        catch { Write-Warning "skipped locked runtime DLL $($_.Name): $($_.Exception.Message)" }
+    }
+    Write-Host ("runtime DLLs: " + (($rtDlls | Sort-Object Name -Unique | ForEach-Object Name) -join ', '))
+}
 Write-Host "OK -> $(Join-Path $build 'bin')"

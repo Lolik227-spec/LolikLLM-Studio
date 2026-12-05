@@ -66,13 +66,93 @@ public sealed class ControlApi
 
     public void NoteOnline() => SetOnline(true);
 
+    // ---------------- Local API key ----------------
+
+    // Resolved key cache (in memory only). Never written to logs or shown in the UI.
+    private static string? _apiKey;
+
+    /// <summary>
+    /// Stores a freshly rotated key returned by <c>POST /api/apikey/rotate</c> and
+    /// persists it so the GUI can keep authenticating after a restart.
+    /// </summary>
+    public static void SetApiKey(string? key)
+    {
+        _apiKey = string.IsNullOrWhiteSpace(key) ? null : key.Trim();
+        if (_apiKey == null) return;
+        if (!string.Equals(SettingsService.Instance.Current.LocalApiKey, _apiKey, StringComparison.Ordinal))
+        {
+            SettingsService.Instance.Current.LocalApiKey = _apiKey;
+            SettingsService.Instance.Save();
+        }
+    }
+
+    /// <summary>Drops the cached key so the next request re-reads it from disk/settings.</summary>
+    public static void InvalidateApiKey() => _apiKey = null;
+
+    /// <summary>
+    /// The backend writes the authoritative key to <c>%LOCALAPPDATA%\LolikLLM\apikey.txt</c>
+    /// and <c>GET /api/apikey</c> only returns a masked value, so the file (or the key we
+    /// persisted after a rotation) is the only usable source.
+    /// </summary>
+    private static string? ResolveApiKey()
+    {
+        if (!string.IsNullOrEmpty(_apiKey)) return _apiKey;
+
+        var fromFile = ReadLocalApiKey();
+        if (!string.IsNullOrEmpty(fromFile))
+        {
+            _apiKey = fromFile;
+            if (!string.Equals(SettingsService.Instance.Current.LocalApiKey, fromFile, StringComparison.Ordinal))
+            {
+                SettingsService.Instance.Current.LocalApiKey = fromFile;
+                SettingsService.Instance.Save();
+            }
+            return _apiKey;
+        }
+
+        var stored = SettingsService.Instance.Current.LocalApiKey;
+        if (!string.IsNullOrWhiteSpace(stored)) _apiKey = stored.Trim();
+        return _apiKey;
+    }
+
+    private static bool IsProxyPath(string path)
+        => path.StartsWith("/v1", StringComparison.OrdinalIgnoreCase);
+
+    private static void ApplyApiKey(HttpRequestMessage req)
+    {
+        var key = ResolveApiKey();
+        if (!string.IsNullOrWhiteSpace(key))
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body, CancellationToken ct)
+    {
+        var req = new HttpRequestMessage(method, BaseUrl + path);
+        try
+        {
+            if (body != null) req.Content = JsonContent.Create(body, options: RequestOpts);
+            if (IsProxyPath(path)) ApplyApiKey(req);
+            return await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        }
+        finally
+        {
+            req.Dispose();
+        }
+    }
+
     // ---------------- Generic JSON ----------------
 
     public async Task<T?> GetAsync<T>(string path, CancellationToken ct = default)
     {
         try
         {
-            using var resp = await _http.GetAsync(BaseUrl + path, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var resp = await SendAsync(HttpMethod.Get, path, null, ct);
+            if (resp.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                InvalidateApiKey();
+                Log.Warn($"GET {path} -> 401 (local API key rejected)");
+                return default;
+            }
             if (!resp.IsSuccessStatusCode) return default;
             SetOnline(true);
             await using var stream = await resp.Content.ReadAsStreamAsync(ct);
@@ -95,9 +175,9 @@ public sealed class ControlApi
     {
         try
         {
-            using var content = body == null ? null : JsonContent.Create(body, options: RequestOpts);
-            using var resp = await _http.PostAsync(BaseUrl + path, content, ct);
+            using var resp = await SendAsync(HttpMethod.Post, path, body, ct);
             var text = await resp.Content.ReadAsStringAsync(ct);
+            if (resp.StatusCode == HttpStatusCode.Unauthorized) InvalidateApiKey();
             if (!resp.IsSuccessStatusCode)
             {
                 Log.Warn($"POST {path} -> {(int)resp.StatusCode}: {Truncate(text, 400)}");
@@ -118,8 +198,8 @@ public sealed class ControlApi
     {
         try
         {
-            using var content = body == null ? null : JsonContent.Create(body, options: RequestOpts);
-            using var resp = await _http.PostAsync(BaseUrl + path, content, ct);
+            using var resp = await SendAsync(HttpMethod.Post, path, body, ct);
+            if (resp.StatusCode == HttpStatusCode.Unauthorized) InvalidateApiKey();
             if (!resp.IsSuccessStatusCode)
             {
                 var text = await resp.Content.ReadAsStringAsync(ct);
@@ -141,9 +221,9 @@ public sealed class ControlApi
     {
         try
         {
-            using var content = body == null ? null : JsonContent.Create(body, options: RequestOpts);
-            using var resp = await _http.PutAsync(BaseUrl + path, content, ct);
+            using var resp = await SendAsync(HttpMethod.Put, path, body, ct);
             var text = await resp.Content.ReadAsStringAsync(ct);
+            if (resp.StatusCode == HttpStatusCode.Unauthorized) InvalidateApiKey();
             if (!resp.IsSuccessStatusCode)
             {
                 Log.Warn($"PUT {path} -> {(int)resp.StatusCode}: {Truncate(text, 400)}");
@@ -164,8 +244,8 @@ public sealed class ControlApi
     {
         try
         {
-            using var content = body == null ? null : JsonContent.Create(body, options: RequestOpts);
-            using var resp = await _http.PutAsync(BaseUrl + path, content, ct);
+            using var resp = await SendAsync(HttpMethod.Put, path, body, ct);
+            if (resp.StatusCode == HttpStatusCode.Unauthorized) InvalidateApiKey();
             if (!resp.IsSuccessStatusCode) return false;
             SetOnline(true);
             return true;
@@ -181,7 +261,8 @@ public sealed class ControlApi
     {
         try
         {
-            using var resp = await _http.DeleteAsync(BaseUrl + path, ct);
+            using var resp = await SendAsync(HttpMethod.Delete, path, null, ct);
+            if (resp.StatusCode == HttpStatusCode.Unauthorized) InvalidateApiKey();
             SetOnline(resp.IsSuccessStatusCode || resp.StatusCode == HttpStatusCode.NotFound);
             return resp.IsSuccessStatusCode;
         }
@@ -205,9 +286,13 @@ public sealed class ControlApi
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, BaseUrl + path);
         req.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("text/event-stream"));
+        if (IsProxyPath(path)) ApplyApiKey(req);
         using var resp = await _streamHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!resp.IsSuccessStatusCode)
+        {
+            if (resp.StatusCode == HttpStatusCode.Unauthorized) InvalidateApiKey();
             throw new ControlApiException($"HTTP {(int)resp.StatusCode} on {path}", resp.StatusCode);
+        }
 
         SetOnline(true);
         await using var stream = await resp.Content.ReadAsStreamAsync(ct);
@@ -253,15 +338,36 @@ public sealed class ControlApi
 
     // ---------------- Chat streaming ----------------
 
+    private static string? ReadLocalApiKey()
+    {
+        try
+        {
+            var path = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "LolikLLM", "apikey.txt");
+            if (!File.Exists(path)) return null;
+            var key = File.ReadAllText(path).Trim();
+            return key.Length == 0 ? null : key;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public async Task StreamChatAsync(object request, Action<ChatStreamChunk> onChunk, CancellationToken ct)
     {
+        // LolikBackend exposes the same OpenAI-compatible proxy on the control host
+        // (`/v1`), so chats do not need the separately started public listener.
         using var req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/v1/chat/completions");
         req.Content = JsonContent.Create(request, options: RequestOpts);
         req.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("text/event-stream"));
+        ApplyApiKey(req);
 
         using var resp = await _streamHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!resp.IsSuccessStatusCode)
         {
+            if (resp.StatusCode == HttpStatusCode.Unauthorized) InvalidateApiKey();
             var err = await resp.Content.ReadAsStringAsync(ct);
             throw new ControlApiException($"HTTP {(int)resp.StatusCode}", resp.StatusCode, Truncate(err, 800));
         }
@@ -270,8 +376,9 @@ public sealed class ControlApi
         await using var stream = await resp.Content.ReadAsStreamAsync(ct);
         using var reader = new StreamReader(stream, Encoding.UTF8);
         var buffer = new StringBuilder();
+        bool done = false;
 
-        while (!ct.IsCancellationRequested)
+        while (!ct.IsCancellationRequested && !done)
         {
             var line = await reader.ReadLineAsync(ct);
             if (line == null) break;
@@ -279,7 +386,7 @@ public sealed class ControlApi
             {
                 if (buffer.Length > 0)
                 {
-                    HandleChatSsePayload(buffer.ToString(), onChunk);
+                    done = HandleChatSsePayload(buffer.ToString(), onChunk);
                     buffer.Clear();
                 }
                 continue;
@@ -292,12 +399,12 @@ public sealed class ControlApi
                 buffer.Append(payload);
             }
         }
-        if (buffer.Length > 0) HandleChatSsePayload(buffer.ToString(), onChunk);
+        if (!done && buffer.Length > 0) HandleChatSsePayload(buffer.ToString(), onChunk);
     }
 
-    private static void HandleChatSsePayload(string payload, Action<ChatStreamChunk> onChunk)
+    private static bool HandleChatSsePayload(string payload, Action<ChatStreamChunk> onChunk)
     {
-        if (payload == "[DONE]") return;
+        if (payload == "[DONE]") return true;
         try
         {
             using var doc = JsonDocument.Parse(payload);
@@ -345,6 +452,7 @@ public sealed class ControlApi
         {
             // Ignore a malformed chunk; the next one may be fine.
         }
+        return false;
     }
 
     private static int? GetInt(JsonElement e, string name)
