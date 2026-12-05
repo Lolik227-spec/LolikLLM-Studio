@@ -19,10 +19,12 @@ public static class ApiEndpoints
         app.MapGet("/api/health", (
             LlamaSupervisor supervisor,
             GenerationQueue queue,
-            PublicApiHost publicApi) =>
+            PublicApiHost publicApi,
+            SettingsStore settings) =>
         {
             var q = queue.Stats;
             var api = publicApi.State;
+            var llamaPort = supervisor.Port > 0 ? supervisor.Port : settings.Snapshot().LlamaPort;
             return Results.Ok(new
             {
                 version = Version,
@@ -31,7 +33,7 @@ public static class ApiEndpoints
                 {
                     running = supervisor.IsRunning,
                     pid = supervisor.Pid,
-                    port = supervisor.Port,
+                    port = llamaPort,
                     modelPath = supervisor.ModelPath,
                     modelId = supervisor.ModelId,
                     profileId = supervisor.ProfileId,
@@ -194,7 +196,6 @@ public static class ApiEndpoints
             StartServerRequest body,
             SettingsStore settings,
             PublicApiHost host,
-            LlamaSupervisor supervisor,
             CancellationToken ct) =>
         {
             var current = settings.Snapshot();
@@ -202,10 +203,6 @@ public static class ApiEndpoints
             var lan = body.Lan ?? current.LanExposure;
             if (port == current.ControlPort)
                 throw new ArgumentException("The public API cannot share the control API port.");
-            if (lan && !supervisor.IsRunning)
-            {
-                // LAN exposure is allowed before a model loads; requests will fail upstream until ready.
-            }
             var state = await host.StartAsync(port, lan, body.ApiKey, ct);
             return Results.Ok(new { enabled = state.Enabled, port = state.Port, lan = state.Lan, authRequired = state.AuthRequired });
         });

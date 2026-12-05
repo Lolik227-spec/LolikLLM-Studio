@@ -204,7 +204,7 @@ public sealed class LabViewModel : ObservableObject, IActivatable, IDisposable, 
     public bool CanRevert => !string.IsNullOrWhiteSpace(_previousProfileId);
     public string PreviousProfileText => string.IsNullOrWhiteSpace(_previousProfileId)
         ? L.T("no_previous_profile")
-        : LocalizationService.F("previous_profile", _previousProfileId);
+        : L.F("previous_profile", _previousProfileId);
 
     public int BudgetSeconds { get => _budgetSeconds; set => Set(ref _budgetSeconds, value); }
 
@@ -229,14 +229,14 @@ public sealed class LabViewModel : ObservableObject, IActivatable, IDisposable, 
     public string TuneButtonText => AutoTuneRunning ? L.T("autotune_running") : L.T("autotune_start");
     public string PhaseText => string.IsNullOrWhiteSpace(_phase) ? "—" : _phase;
     public double Progress { get => _progress; private set => Set(ref _progress, value); }
-    public string TrialText => LocalizationService.F("trial_progress", _trialIndex, _trialTotal);
+    public string TrialText => L.F("trial_progress", _trialIndex, _trialTotal);
     public string CurrentDecodeText => Fmt.Tps(_currentDecode);
     public string BestDecodeText => Fmt.Tps(_bestDecode);
     public string BestProfileText => string.IsNullOrWhiteSpace(_bestProfileId) ? "n/a" : _bestProfileId;
     public string AcceptRateText => _acceptRate is null ? "n/a" : _acceptRate.Value.ToString("P0", CultureInfo.CurrentCulture);
     public string ExpertHitText => _expertHitRate is null ? "n/a" : _expertHitRate.Value.ToString("P0", CultureInfo.CurrentCulture);
     public string DiagnosisText => string.IsNullOrWhiteSpace(_diagnosis) ? L.T("diag_insufficient") : _diagnosis;
-    public string ProfileCountText => LocalizationService.F("profiles_count", Profiles.Count);
+    public string ProfileCountText => L.F("profiles_count", Profiles.Count);
 
     public bool HasProfileEdits => _profileEdits > 0;
     public string SaveProfileHint => _profileEdits > 0 ? L.T("profile_edits_pending") : L.T("profile_saved_hint");
@@ -360,7 +360,7 @@ public sealed class LabViewModel : ObservableObject, IActivatable, IDisposable, 
                 if (!string.IsNullOrWhiteSpace(previouslyActive) &&
                     !string.Equals(previouslyActive, profile.Id, StringComparison.OrdinalIgnoreCase))
                     _previousProfileId = previouslyActive;
-                Status = LocalizationService.F("profile_applied", profile.Name);
+                Status = L.F("profile_applied", profile.Name);
                 OnPropertyChanged(nameof(PreviousProfileText));
                 (RevertCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
             }
@@ -540,7 +540,7 @@ public sealed class LabViewModel : ObservableObject, IActivatable, IDisposable, 
             }
             if (string.IsNullOrWhiteSpace(profile.Id)) profile.Id = Guid.NewGuid().ToString("N");
             var ok = await _api.PostAsync<ProfileDto>("/api/profiles", profile);
-            Status = ok != null ? LocalizationService.F("profile_imported", ok.Name) : L.T("profile_import_failed");
+            Status = ok != null ? L.F("profile_imported", ok.Name) : L.T("profile_import_failed");
             await RefreshAsync();
         }
         catch (Exception ex)

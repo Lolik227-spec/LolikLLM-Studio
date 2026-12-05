@@ -17,7 +17,7 @@ public sealed class LanguageOption
 public sealed class ThemeOption
 {
     public string Id { get; init; } = "dark";
-    public string Label { get; init; } = "";
+    public string Label { get; set; } = "";
     public override string ToString() => Label;
 }
 
@@ -216,7 +216,7 @@ public sealed class SettingsViewModel : ObservableObject, ILocalizablePage
                 return;
             }
             var up = health.UptimeSec is double sec ? TimeSpan.FromSeconds(sec).ToString(@"hh\:mm\:ss") : "n/a";
-            Status = LocalizationService.F("connection_ok", health.Version ?? "?", up);
+            Status = L.F("connection_ok", health.Version ?? "?", up);
             _api.NoteOnline();
         }
         finally { IsBusy = false; }

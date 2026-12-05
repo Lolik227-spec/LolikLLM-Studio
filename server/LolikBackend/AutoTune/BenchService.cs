@@ -195,6 +195,7 @@ public sealed class BenchService
 
     private async Task RunAsync(BenchRun run, ModelInfo model, List<Profile> profiles, List<(string Id, string Prompt)> prompts, int maxTokens)
     {
+        _supervisor.SetBusy(true);
         try
         {
             foreach (var profile in profiles)
@@ -272,6 +273,7 @@ public sealed class BenchService
         }
         finally
         {
+            _supervisor.SetBusy(false);
             try { await _supervisor.StopAsync(CancellationToken.None).ConfigureAwait(false); } catch { }
             lock (_lock) _running = false;
         }

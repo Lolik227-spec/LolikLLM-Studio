@@ -23,6 +23,7 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
     private string? _baseUrl;
     private int _activeRequests;
     private int _waitingRequests;
+    private string _uptimeText = "n/a";
     private int _selectedSnippet;
     private bool _isActive;
 
@@ -50,22 +51,43 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
 
     public bool IsRunning { get => _isRunning; private set { if (Set(ref _isRunning, value)) { OnPropertyChanged(nameof(StatusText)); RaiseCommands(); } } }
     public bool IsBusy { get => _isBusy; private set { if (Set(ref _isBusy, value)) { OnPropertyChanged(nameof(StatusText)); RaiseCommands(); } } }
-    public int Port { get => _port; set => Set(ref _port, value); }
+    public int Port
+    {
+        get => _port;
+        set
+        {
+            if (!Set(ref _port, value)) return;
+            _baseUrl = null;
+            OnPropertyChanged(nameof(BaseUrl));
+            OnPropertyChanged(nameof(UiBaseUrl));
+            OnPropertyChanged(nameof(SnippetText));
+        }
+    }
     public bool Lan { get => _lan; set { if (Set(ref _lan, value)) OnPropertyChanged(nameof(LanWarning)); } }
     public bool RequireKey { get => _requireKey; set => Set(ref _requireKey, value); }
     public string? MaskedKey { get => _maskedKey; private set { if (Set(ref _maskedKey, value)) OnPropertyChanged(nameof(KeyDisplay)); } }
     public string KeyDisplay => string.IsNullOrWhiteSpace(_maskedKey) ? L.T("key_not_generated") : _maskedKey!;
     public bool HasFullKey => !string.IsNullOrWhiteSpace(_fullKey);
+    public string FullKeyDisplay => _fullKey ?? "";
     public string? Status { get => _status; private set => Set(ref _status, value); }
-    public int ActiveRequests { get => _activeRequests; private set => Set(ref _activeRequests, value); }
-    public int WaitingRequests { get => _waitingRequests; private set => Set(ref _waitingRequests, value); }
+    public int ActiveRequests
+    {
+        get => _activeRequests;
+        private set { if (Set(ref _activeRequests, value)) OnPropertyChanged(nameof(RequestsText)); }
+    }
+    public int WaitingRequests
+    {
+        get => _waitingRequests;
+        private set { if (Set(ref _waitingRequests, value)) OnPropertyChanged(nameof(RequestsText)); }
+    }
+    public string UptimeText { get => _uptimeText; private set => Set(ref _uptimeText, value); }
     public bool IsActive { get => _isActive; private set => Set(ref _isActive, value); }
 
     public string BaseUrl => _baseUrl ?? $"http://127.0.0.1:{Port}/v1";
     public string UiBaseUrl => $"http://127.0.0.1:{Port}";
     public string LanWarning => Lan ? L.T("lan_warning") : "";
     public string StatusText => IsBusy ? L.T("working") : IsRunning ? L.T("server_running") : L.T("server_stopped");
-    public string RequestsText => LocalizationService.F("requests_active", ActiveRequests, WaitingRequests);
+    public string RequestsText => L.F("requests_active", ActiveRequests, WaitingRequests);
     public string AuthText => RequireKey ? L.T("auth_on") : L.T("auth_off");
 
     public string SnippetText => SelectedSnippet switch
@@ -122,11 +144,11 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
             print(delta, end="", flush=True)
     """;
 
-    private string CurlSnippet => $"""
-    curl {UiBaseUrl}/v1/chat/completions ^
+    private string CurlSnippet => $$"""
+    curl {{UiBaseUrl}}/v1/chat/completions ^
       -H "Content-Type: application/json" ^
-      -H "Authorization: Bearer {KeyForSnippet}" ^
-      -d "{{\"model\":\"local-model\",\"messages\":[{{\"role\":\"user\",\"content\":\"Hello!\"}}],\"stream\":true}}"
+      -H "Authorization: Bearer {{KeyForSnippet}}" ^
+      -d "{\"model\":\"local-model\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello!\"}],\"stream\":true}"
     """;
 
     public void RefreshLocalization()
@@ -137,6 +159,9 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
         OnPropertyChanged(nameof(AuthText));
         OnPropertyChanged(nameof(LanWarning));
         OnPropertyChanged(nameof(SnippetText));
+        OnPropertyChanged(nameof(IsOpenCodeSelected));
+        OnPropertyChanged(nameof(IsPythonSelected));
+        OnPropertyChanged(nameof(IsCurlSelected));
     }
 
     public int SelectedSnippet
@@ -144,12 +169,16 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
         get => _selectedSnippet;
         set
         {
-            if (!Set(ref _selectedSnippet, value)) return;
-            OnPropertyChanged(nameof(SnippetText));
-            OnPropertyChanged(nameof(SnippetLanguage));
-            OnPropertyChanged(nameof(IsOpenCodeSelected));
-            OnPropertyChanged(nameof(IsPythonSelected));
-            OnPropertyChanged(nameof(IsCurlSelected));
+            if (Set(ref _selectedSnippet, value))
+            {
+                OnPropertyChanged(nameof(SnippetText));
+                OnPropertyChanged(nameof(SnippetLanguage));
+                OnPropertyChanged(nameof(IsOpenCodeSelected));
+                OnPropertyChanged(nameof(IsPythonSelected));
+                OnPropertyChanged(nameof(IsCurlSelected));
+            }
+            // Re-assert the tab check state after a click on the already active tab.
+            OnPropertyChanged(nameof(SelectedSnippet));
         }
     }
 
@@ -225,6 +254,8 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
             WaitingRequests = health.Queue.Waiting;
             OnPropertyChanged(nameof(RequestsText));
         }
+        if (health?.UptimeSec is double seconds)
+            UptimeText = TimeSpan.FromSeconds(seconds).ToString(@"hh\:mm\:ss");
     }
 
     private async Task LoadKeyAsync()
@@ -250,6 +281,7 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
                     _fullKey = generated?.ApiKey;
                     MaskedKey = generated?.Masked ?? MaskFromKey(_fullKey);
                     OnPropertyChanged(nameof(HasFullKey));
+                    OnPropertyChanged(nameof(FullKeyDisplay));
                 }
                 apiKey = _fullKey ?? "";
             }
@@ -260,7 +292,7 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
                 Lan = Lan,
                 ApiKey = apiKey
             });
-            Status = ok ? LocalizationService.F("server_started_on", Port) : L.T("server_start_failed");
+            Status = ok ? L.F("server_started_on", Port) : L.T("server_start_failed");
             await LoadStatusAsync();
             _ctx.Settings.Current.ApiPort = Port;
             _ctx.Settings.Current.AllowLan = Lan;
@@ -298,6 +330,7 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
                 _fullKey = key.ApiKey;
                 MaskedKey = string.IsNullOrWhiteSpace(key.Masked) ? MaskFromKey(_fullKey) : key.Masked;
                 OnPropertyChanged(nameof(HasFullKey));
+                OnPropertyChanged(nameof(FullKeyDisplay));
                 OnPropertyChanged(nameof(SnippetText));
                 Status = L.T("key_rotated");
             }

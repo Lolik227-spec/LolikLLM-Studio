@@ -149,7 +149,13 @@ public sealed class HfItemViewModel : ObservableObject
     public HfModelEntry Entry { get; }
     public event EventHandler? DownloadRequested;
 
-    public HfItemViewModel(HfModelEntry entry) => Entry = entry;
+    public HfItemViewModel(HfModelEntry entry)
+    {
+        Entry = entry;
+        DownloadCommand = new RelayCommand(RequestDownload, () => !IsBusy);
+    }
+
+    public System.Windows.Input.ICommand DownloadCommand { get; }
 
     public string Id => Entry.Id;
     public string Name => string.IsNullOrWhiteSpace(Entry.Name) ? Entry.Id : Entry.Name;
@@ -164,7 +170,15 @@ public sealed class HfItemViewModel : ObservableObject
 
     public string Status { get => _status; set => Set(ref _status, value); }
     public double Percent { get => _percent; set => Set(ref _percent, value); }
-    public bool IsBusy { get => _isBusy; set => Set(ref _isBusy, value); }
+    public bool IsBusy
+    {
+        get => _isBusy;
+        set
+        {
+            if (!Set(ref _isBusy, value)) return;
+            (DownloadCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        }
+    }
 
     public void RequestDownload() => DownloadRequested?.Invoke(this, EventArgs.Empty);
 
@@ -270,7 +284,7 @@ public sealed class ModelsViewModel : ObservableObject, IActivatable, IDisposabl
         }
     }
 
-    public string CatalogCountText => LocalizationService.F("hf_catalog_count", Catalog.Count);
+    public string CatalogCountText => L.F("hf_catalog_count", Catalog.Count);
 
     public System.Windows.Input.ICommand RefreshCommand { get; }
     public System.Windows.Input.ICommand ScanCommand { get; }
@@ -330,7 +344,7 @@ public sealed class ModelsViewModel : ObservableObject, IActivatable, IDisposabl
             }
             await _ctx.Models.RefreshAsync();
             RebuildModels();
-            Status = LocalizationService.F("scan_done", resp.Models.Count);
+            Status = L.F("scan_done", resp.Models.Count);
         }
         catch (ControlApiException ex)
         {
@@ -384,13 +398,13 @@ public sealed class ModelsViewModel : ObservableObject, IActivatable, IDisposabl
     {
         if (model == null) return;
         IsBusy = true;
-        Status = LocalizationService.F("loading_model", model.Name);
+        Status = L.F("loading_model", model.Name);
         try
         {
             var ok = await _ctx.Models.LoadAsync(model.Id);
             if (ok)
             {
-                Status = LocalizationService.F("model_loaded_status", model.Name);
+                Status = L.F("model_loaded_status", model.Name);
                 await LoadHealthAsync();
             }
             else Status = L.T("model_load_failed");
@@ -419,7 +433,7 @@ public sealed class ModelsViewModel : ObservableObject, IActivatable, IDisposabl
         try
         {
             var imported = await _ctx.Models.ImportAsync(dlg.FileName);
-            Status = imported != null ? LocalizationService.F("import_ok", imported.Name) : L.T("import_failed");
+            Status = imported != null ? L.F("import_ok", imported.Name) : L.T("import_failed");
             RebuildModels();
             OnPropertyChanged(nameof(ModelsDiskUsage));
         }

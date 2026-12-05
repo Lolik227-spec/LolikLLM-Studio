@@ -136,7 +136,7 @@ public sealed class BenchViewModel : ObservableObject, IActivatable, IDisposable
     public string ContextTargetsText { get => _contextTargetsText; set => Set(ref _contextTargetsText, value); }
     public bool HasResults => Results.Count > 0;
     public bool HasRuns => Runs.Count > 0;
-    public string ResultsCountText => LocalizationService.F("results_count", Results.Count);
+    public string ResultsCountText => L.F("results_count", Results.Count);
 
     public System.Windows.Input.ICommand RunCommand { get; }
     public System.Windows.Input.ICommand RefreshCommand { get; }
@@ -204,8 +204,8 @@ public sealed class BenchViewModel : ObservableObject, IActivatable, IDisposable
     {
         if (item.ValueKind == JsonValueKind.String)
         {
-            var id = item.GetString() ?? "";
-            return new BenchRunItemViewModel { Id = id, Label = id, Raw = item };
+            var stringId = item.GetString() ?? "";
+            return new BenchRunItemViewModel { Id = stringId, Label = stringId, Raw = item };
         }
         string id = GetString(item, "runId") ?? GetString(item, "id") ?? "";
         DateTime? created = null;
@@ -307,7 +307,7 @@ public sealed class BenchViewModel : ObservableObject, IActivatable, IDisposable
             return;
         }
 
-        Status = LocalizationService.F("bench_in_progress", (int)(DateTime.UtcNow - _runStarted).TotalSeconds);
+        Status = L.F("bench_in_progress", (int)(DateTime.UtcNow - _runStarted).TotalSeconds);
     }
 
     private static List<JsonElement> ExtractResults(JsonElement root)

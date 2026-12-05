@@ -29,6 +29,7 @@ public sealed class MetricsCollector : BackgroundService
     private readonly MetricsHub _hub;
     private readonly SettingsStore _settings;
     private readonly LogHub _log;
+    private readonly RuntimeOptions _runtime;
     private readonly HttpClient _http;
 
     private readonly object _lock = new();
@@ -51,13 +52,15 @@ public sealed class MetricsCollector : BackgroundService
         GpuSampler gpu,
         MetricsHub hub,
         SettingsStore settings,
-        LogHub log)
+        LogHub log,
+        RuntimeOptions runtime)
     {
         _supervisor = supervisor;
         _gpu = gpu;
         _hub = hub;
         _settings = settings;
         _log = log;
+        _runtime = runtime;
         _http = new HttpClient(new SocketsHttpHandler
         {
             UseProxy = false,
@@ -148,7 +151,11 @@ public sealed class MetricsCollector : BackgroundService
                             decode = dSec > 0.0001 ? dTok / dSec : dTok / wall;
                             genTokens = (long)dTok;
                         }
-                        else decode = 0;
+                        else
+                        {
+                            decode = 0;
+                            genTokens = 0;
+                        }
                     }
                     else decode = 0;
                     counters.At = now;
@@ -182,7 +189,11 @@ public sealed class MetricsCollector : BackgroundService
         }
 
         // GPU every second, but don't let a slow nvidia-smi stall the whole tick.
-        if (now - _lastGpuFetch > TimeSpan.FromSeconds(1))
+        if (_runtime.TestMode)
+        {
+            _lastGpu = new GpuStatus();
+        }
+        else if (now - _lastGpuFetch > TimeSpan.FromSeconds(1))
         {
             _lastGpu = await _gpu.QueryAsync(ct).ConfigureAwait(false);
             _lastGpuFetch = now;

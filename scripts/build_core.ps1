@@ -65,6 +65,19 @@ if (-not $NoCuda) {
     $cfg += '-DGGML_CUDA=OFF'
 }
 
+# --- CUDA toolkit ----------------------------------------------------------
+if (-not $NoCuda) {
+    $cudaRoot = @(
+        (Get-ChildItem 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v*' -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1).FullName,
+        $env:CUDA_PATH
+    ) | Where-Object { $_ -and (Test-Path (Join-Path $_ 'bin\nvcc.exe')) } | Select-Object -First 1
+    if (-not $cudaRoot) { throw 'CUDA toolkit not found (nvcc.exe missing)' }
+    $env:CUDA_PATH = $cudaRoot
+    $env:CUDAToolkit_ROOT = $cudaRoot
+    $env:PATH = "$cudaRoot\bin;$env:PATH"
+    Write-Host "CUDA: $cudaRoot"
+}
+
 $env:PATH = "$tools;$env:PATH"
 $cmd = "call `"$vcvars`" >nul 2>&1 && `"$cmake`" -S `"$src`" -B `"$build`" -G Ninja $($cfg -join ' ') && `"$cmake`" --build `"$build`" --target $Target -j 8"
 Write-Host "== configure+build =="

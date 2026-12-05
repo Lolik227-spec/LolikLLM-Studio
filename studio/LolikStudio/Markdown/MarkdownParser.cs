@@ -71,7 +71,7 @@ public static class MarkdownParser
             var hm = HeadingRx.Match(line);
             if (hm.Success)
             {
-                blocks.Add(new MdHeading(hm.Groups[1].Length, hm.Groups[2].Text.Trim()));
+                blocks.Add(new MdHeading(hm.Groups[1].Value.Length, hm.Groups[2].Value.Trim()));
                 i++;
                 continue;
             }

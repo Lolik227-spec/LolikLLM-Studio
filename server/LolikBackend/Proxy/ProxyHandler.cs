@@ -144,6 +144,7 @@ public sealed class ProxyHandler
                 catch
                 {
                     waitCts.Cancel();
+                    ReleaseAbandoned(acquire);
                     throw;
                 }
             }
@@ -242,7 +243,7 @@ public sealed class ProxyHandler
                 ArrayPool<byte>.Shared.Return(buffer);
             }
 
-            if (!sseHeadersSent || upstream.IsSuccessStatusCode)
+            if (isGeneration && upstream.IsSuccessStatusCode)
                 CaptureTimings(jsonCapture, jsonLength, truncateJson, tail, tailLength, firstByteAt);
         }
         catch (OperationCanceledException) when (ctx.RequestAborted.IsCancellationRequested)
@@ -351,8 +352,22 @@ public sealed class ProxyHandler
         return timing;
     }
 
-    private static int FeedTail(byte[] tail, int current, ReadOnlySpan<byte> data)
+    private static void ReleaseAbandoned(Task<IDisposable> acquire)
     {
+        if (acquire.IsCompletedSuccessfully)
+        {
+            acquire.Result.Dispose();
+            return;
+        }
+
+        _ = acquire.ContinueWith(t =>
+        {
+            if (t.Status == TaskStatus.RanToCompletion) t.Result.Dispose();
+            else _ = t.Exception;
+        }, TaskScheduler.Default);
+    }
+
+    private static int FeedTail(byte[] tail, int current, ReadOnlySpan<byte> data)    {
         if (data.Length >= tail.Length)
         {
             data[^tail.Length..].CopyTo(tail);

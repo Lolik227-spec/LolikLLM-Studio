@@ -52,6 +52,7 @@ public sealed class ProfileArgs
     public int? SpecNMax { get; set; }
     public string? SpecDraftModelPath { get; set; }
     public int? ExpertCacheMb { get; set; }
+    public double? ExpertCacheCpuShare { get; set; }
 }
 
 public sealed class Measured

@@ -28,11 +28,20 @@ public sealed class GpuSampler
 {
     private static readonly Regex CudaRegex = new(@"CUDA Version:\s*([0-9.]+)", RegexOptions.Compiled);
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly RuntimeOptions _runtime;
     private (DateTime At, GpuStatus Status) _static = (DateTime.MinValue, new GpuStatus());
+
+    public GpuSampler(RuntimeOptions runtime)
+    {
+        _runtime = runtime;
+    }
 
     public async Task<GpuStatus> QueryAsync(CancellationToken ct = default)
     {
         var status = new GpuStatus();
+
+        // Test mode must not touch the GPU (or even spawn nvidia-smi): every metric stays null.
+        if (_runtime.TestMode) return status;
 
         var gpu = await RunAsync(
             "nvidia-smi",

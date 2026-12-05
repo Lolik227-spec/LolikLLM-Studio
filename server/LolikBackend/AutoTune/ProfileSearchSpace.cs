@@ -29,10 +29,13 @@ public static class ProfileSearchSpace
         var modelCtx = model.ContextLength is > 0 ? model.ContextLength.Value : 8192;
         var threads = logicalThreads > 0 ? logicalThreads : Environment.ProcessorCount;
         var hasDraft = !string.IsNullOrWhiteSpace(draftModelPath) && File.Exists(draftModelPath);
+        var layerCap = long.TryParse(model.BlockCount, out var blockCount) && blockCount > 0
+            ? (int)Math.Min(blockCount, 512)
+            : 128;
 
         int T(int wanted) => Math.Clamp(Math.Min(wanted, threads), 1, 64);
         int Ctx(int wanted) => Math.Min(modelCtx, wanted);
-        int? Moe(int delta) => isMoe ? Math.Clamp((estimate ?? 0) + delta, 0, 128) : null;
+        int? Moe(int delta) => isMoe ? Math.Clamp((estimate ?? 0) + delta, 0, layerCap) : null;
 
         foreach (var mode in modes)
         {
@@ -107,8 +110,9 @@ public static class ProfileSearchSpace
     }
 
     /// <summary>
-    /// Rough but honest estimate: how many expert blocks must stay on CPU so that the
-    /// remaining weights fit in ~90% of free VRAM. Returns null for dense models.
+    /// Rough but honest estimate of how many transformer blocks' MoE weights must stay on the
+    /// CPU so the rest fits in ~90% of free VRAM. nCpuMoe is a layer count, not an expert count.
+    /// Returns null for dense models.
     /// </summary>
     public static int? EstimateCpuMoe(ModelInfo model, long? freeVramMb)
     {
@@ -117,18 +121,17 @@ public static class ProfileSearchSpace
                     || (long.TryParse(model.ExpertCount, out var ec) && ec > 1);
         if (!isMoe) return null;
 
+        var layers = long.TryParse(model.BlockCount, out var blockCount) && blockCount > 0
+            ? (int)Math.Min(blockCount, 512)
+            : 32;
         var modelMb = Math.Max(1.0, model.SizeBytes / Mb);
         var usable = Math.Max(0.0, (freeVramMb ?? 0) * 0.90);
         var excess = Math.Max(0.0, modelMb - usable);
 
-        double perExpertMb;
-        if (long.TryParse(model.ExpertCount, out var experts) && experts > 0)
-            perExpertMb = modelMb * 0.60 / experts;
-        else
-            perExpertMb = 64.0; // conservative default when the GGUF omits expert_count
-
-        var estimate = (int)Math.Round(excess / Math.Max(8.0, perExpertMb));
-        return Math.Clamp(estimate, 0, 96);
+        // MoE expert weights are the bulk of a MoE model; per-layer share is ~60% of total.
+        var perLayerMb = Math.Max(8.0, modelMb * 0.60 / layers);
+        var estimate = (int)Math.Round(excess / perLayerMb);
+        return Math.Clamp(estimate, 0, layers);
     }
 
     private static readonly JsonSerializerOptions JsonIoOptions = new(JsonSerializerDefaults.Web);

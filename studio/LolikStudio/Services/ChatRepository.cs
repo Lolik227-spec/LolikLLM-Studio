@@ -200,7 +200,7 @@ public sealed class SqliteChatRepository : IChatRepository
     {
         await using var con = new SqliteConnection(ConnectionString);
         await con.OpenAsync(ct);
-        await using var tx = await con.BeginTransactionAsync(ct);
+        await using var tx = (SqliteTransaction)await con.BeginTransactionAsync(ct);
         await using (var cmd = con.CreateCommand())
         {
             cmd.Transaction = tx;
@@ -256,7 +256,11 @@ public sealed class SqliteChatRepository : IChatRepository
             """;
         AddMessageParams(cmd, message);
         await cmd.ExecuteNonQueryAsync(ct);
-        message.Seq = con.LastInsertRowId;
+        await using (var seqCmd = con.CreateCommand())
+        {
+            seqCmd.CommandText = "SELECT last_insert_rowid()";
+            message.Seq = Convert.ToInt64(await seqCmd.ExecuteScalarAsync(ct));
+        }
         return message;
     }
 

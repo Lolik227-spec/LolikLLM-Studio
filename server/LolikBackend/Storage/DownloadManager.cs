@@ -77,8 +77,8 @@ public sealed class DownloadManager : IDisposable
                     state.Item.Bytes = expected;
                     state.Item.TotalBytes = expected;
                     state.Item.State = "done";
+                    _items[id] = state;
                 }
-                _items[id] = state;
                 return state.Snapshot();
             }
             else if (File.Exists(dest))
@@ -142,10 +142,6 @@ public sealed class DownloadManager : IDisposable
             state.Item.Error = "cancelled";
             state.Item.Mbps = 0;
         }
-        _ = Task.Run(() =>
-        {
-            try { if (File.Exists(state.Part)) File.Delete(state.Part); } catch { }
-        });
         return state.Snapshot();
     }
 
@@ -164,8 +160,10 @@ public sealed class DownloadManager : IDisposable
         var lastBytes = 0L;
         var lastAt = DateTime.UtcNow;
 
-        while (!state.Cancelled && !disposeToken.IsCancellationRequested)
+        try
         {
+            while (!state.Cancelled && !disposeToken.IsCancellationRequested)
+            {
             if (state.Paused)
             {
                 try { await Task.Delay(200, disposeToken).ConfigureAwait(false); }
@@ -259,6 +257,10 @@ public sealed class DownloadManager : IDisposable
                     if (state.Cancelled) return;
                     if (state.Paused) continue;
 
+                    var expectedTotal = state.Item.TotalBytes;
+                    if (expectedTotal > 0 && bytes < expectedTotal)
+                        throw new IOException($"Incomplete download: got {bytes} of {expectedTotal} bytes.");
+
                     await file.FlushAsync(attempt.Token).ConfigureAwait(false);
                 }
 
@@ -291,6 +293,15 @@ public sealed class DownloadManager : IDisposable
             finally
             {
                 state.CurrentAttempt = null;
+            }
+        }
+        }
+        finally
+        {
+            state.CurrentAttempt = null;
+            if (state.Cancelled)
+            {
+                try { if (File.Exists(state.Part)) File.Delete(state.Part); } catch { }
             }
         }
     }

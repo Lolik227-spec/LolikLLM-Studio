@@ -36,7 +36,7 @@ public static class GgufReader
         var info = new GgufInfo();
         try
         {
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 16, FileOptions.SequentialScan);
             using var br = new BufferedStream(fs, 1 << 16);
 
             var magic = ReadU32(br);
@@ -87,6 +87,17 @@ public static class GgufReader
                 || nameLower.Contains("vision")
                 || nameLower.EndsWith("-vl")
                 || nameLower.Contains("multimodal");
+
+            if (!info.Multimodal &&
+                !archLower.Contains("dflash") &&
+                !nameLower.Contains("draft") &&
+                info.Metadata.TryGetValue("tokenizer.chat_template", out var template) &&
+                template is string templateText &&
+                (templateText.Contains("vision_start", StringComparison.OrdinalIgnoreCase) ||
+                 templateText.Contains("image_pad", StringComparison.OrdinalIgnoreCase)))
+            {
+                info.Multimodal = true;
+            }
         }
         catch (Exception ex)
         {

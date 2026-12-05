@@ -224,16 +224,16 @@ public sealed class MonitoringViewModel : ObservableObject, IActivatable, IDispo
             PrefillCard.Push(p.PrefillTps, Fmt.Num(p.PrefillTps, 1));
             TtftCard.Push(p.TtftMs, Fmt.Num(p.TtftMs, 0));
             VramCard.Push(p.VramDedicatedMb, p.VramDedicatedMb is null ? "n/a" : Fmt.Mb(p.VramDedicatedMb),
-                _system?.Gpu?.VramTotalMb is double total ? LocalizationService.F("of_total", Fmt.Mb(total)) : "");
+                _system?.Gpu?.VramTotalMb is double total ? L.F("of_total", Fmt.Mb(total)) : "");
             VramSharedCard.Push(p.VramSharedMb, p.VramSharedMb is null ? "n/a" : Fmt.Mb(p.VramSharedMb));
             RamCard.Push(p.RamWorkingSetMb, p.RamWorkingSetMb is null ? "n/a" : Fmt.Mb(p.RamWorkingSetMb),
-                _system?.Ram?.TotalMb is double ramTotal ? LocalizationService.F("of_total", Fmt.Mb(ramTotal)) : "");
+                _system?.Ram?.TotalMb is double ramTotal ? L.F("of_total", Fmt.Mb(ramTotal)) : "");
             CommitCard.Push(p.CommitMb, p.CommitMb is null ? "n/a" : Fmt.Mb(p.CommitMb));
             CpuCard.Push(p.CpuPct, Fmt.Pct(p.CpuPct));
             GpuCard.Push(p.GpuPct, Fmt.Pct(p.GpuPct));
             TempCard.Push(p.GpuTempC, p.GpuTempC is null ? "n/a" : p.GpuTempC.Value.ToString("0", CultureInfo.CurrentCulture));
             CtxCard.Push(p.CtxTokens, p.CtxTokens is null ? "n/a" : p.CtxTokens.Value.ToString("N0", CultureInfo.CurrentCulture),
-                p.CtxSize is > 0 ? LocalizationService.F("of_total_short", p.CtxSize.Value.ToString("N0", CultureInfo.CurrentCulture)) : "");
+                p.CtxSize is > 0 ? L.F("of_total_short", p.CtxSize.Value.ToString("N0", CultureInfo.CurrentCulture)) : "");
             GenCard.Push(p.GenTokens, p.GenTokens is null ? "n/a" : p.GenTokens.Value.ToString("N0", CultureInfo.CurrentCulture));
             AcceptCard.Push(p.AcceptRate, p.AcceptRate is null ? "n/a" : p.AcceptRate.Value.ToString("P0", CultureInfo.CurrentCulture));
             ExpertCard.Push(p.ExpertHitRate, p.ExpertHitRate is null ? "n/a" : p.ExpertHitRate.Value.ToString("P0", CultureInfo.CurrentCulture));

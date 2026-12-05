@@ -71,7 +71,9 @@ public sealed class ModelCatalog
             Dictionary<string, ModelInfo> existing;
             lock (_lock)
             {
-                existing = _models.ToDictionary(m => m.Path, StringComparer.OrdinalIgnoreCase);
+                existing = new Dictionary<string, ModelInfo>(StringComparer.OrdinalIgnoreCase);
+                foreach (var model in _models)
+                    existing.TryAdd(model.Path, model);
             }
 
             foreach (var path in files)
@@ -125,7 +127,9 @@ public sealed class ModelCatalog
         {
             var previous = _models.FirstOrDefault(m => string.Equals(m.Path, full, StringComparison.OrdinalIgnoreCase));
             var model = BuildModel(full, previous);
-            var used = new HashSet<string>(_models.Select(m => m.Id), StringComparer.OrdinalIgnoreCase);
+            var used = new HashSet<string>(
+                _models.Where(m => !string.Equals(m.Path, full, StringComparison.OrdinalIgnoreCase)).Select(m => m.Id),
+                StringComparer.OrdinalIgnoreCase);
             var candidate = model.Id;
             var i = 2;
             while (used.Contains(candidate)) candidate = $"{model.Id}-{i++}";
@@ -160,7 +164,8 @@ public sealed class ModelCatalog
         var display = info.Name;
         if (string.IsNullOrWhiteSpace(display))
         {
-            display = Regex.Replace(fileName, @"[-_.]+", " ").Trim();
+            display = idBase.Replace('_', ' ').Trim();
+            if (string.IsNullOrWhiteSpace(display)) display = fileName;
         }
 
         return new ModelInfo

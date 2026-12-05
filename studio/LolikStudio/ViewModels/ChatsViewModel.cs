@@ -55,7 +55,7 @@ public sealed class ChatMessageViewModel : ObservableObject
     public string ChatId { get; init; } = "";
     public string Role { get; init; } = "user";
     public string? Model { get; init; }
-    public DateTime CreatedAt { get; init; } = DateTime.UtcNow;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public long Seq { get; set; }
     public ObservableCollection<AttachmentViewModel> Attachments { get; } = new();
 
@@ -123,6 +123,9 @@ public sealed class ChatMessageViewModel : ObservableObject
     public bool IsAssistant => Role == "assistant";
     public bool IsSystem => Role == "system";
     public bool IsEditable => IsUser && !IsStreaming;
+    public string TimeText => CreatedAt.Kind == DateTimeKind.Utc
+        ? CreatedAt.ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.CurrentCulture)
+        : CreatedAt.ToString("HH:mm", System.Globalization.CultureInfo.CurrentCulture);
     public bool HasContent => !string.IsNullOrWhiteSpace(_content);
     public bool HasReasoning => !string.IsNullOrWhiteSpace(_reasoning);
     public bool HasAttachments => Attachments.Count > 0;

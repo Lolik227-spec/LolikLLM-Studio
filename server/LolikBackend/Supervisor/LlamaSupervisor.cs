@@ -15,6 +15,7 @@ public sealed class LlamaSupervisor : IDisposable
 {
     private readonly SettingsStore _settings;
     private readonly LogHub _log;
+    private readonly RuntimeOptions _runtime;
     private readonly SemaphoreSlim _op = new(1, 1);
     private readonly object _sync = new();
     private readonly Queue<string> _tail = new();
@@ -33,11 +34,13 @@ public sealed class LlamaSupervisor : IDisposable
     private DateTime _lastActivity = DateTime.UtcNow;
     private int _port;
     private bool _disposed;
+    private volatile bool _busy;
 
-    public LlamaSupervisor(SettingsStore settings, LogHub log)
+    public LlamaSupervisor(SettingsStore settings, LogHub log, RuntimeOptions runtime)
     {
         _settings = settings;
         _log = log;
+        _runtime = runtime;
         _healthHttp = new HttpClient(new SocketsHttpHandler
         {
             UseProxy = false,
@@ -95,6 +98,9 @@ public sealed class LlamaSupervisor : IDisposable
         lock (_sync) _lastActivity = DateTime.UtcNow;
     }
 
+    /// <summary>Marks a long-running harness (AutoTune/Bench) so idle-unload cannot interrupt it.</summary>
+    public void SetBusy(bool busy) => _busy = busy;
+
     public void SetContextSize(int contextSize)
     {
         if (contextSize <= 0) return;
@@ -108,8 +114,13 @@ public sealed class LlamaSupervisor : IDisposable
         string? profileId,
         CancellationToken ct = default)
     {
+        if (_runtime.TestMode)
+            throw new InvalidOperationException(
+                "Model loading is disabled in test mode (--test-mode). Start the backend without that flag to load a model.");
+
         await _op.WaitAsync(ct).ConfigureAwait(false);
         var failed = false;
+        string? failure = null;
         try
         {
             await StopInternalAsync().ConfigureAwait(false);
@@ -214,6 +225,7 @@ public sealed class LlamaSupervisor : IDisposable
         catch (Exception ex)
         {
             failed = true;
+            failure = ex.Message;
             _log.Error("backend", ex.Message);
             throw;
         }
@@ -225,7 +237,7 @@ public sealed class LlamaSupervisor : IDisposable
                 lock (_sync)
                 {
                     _state = "error";
-                    _lastError = "Startup failed.";
+                    _lastError = failure ?? "Startup failed.";
                 }
             }
             _op.Release();
@@ -265,6 +277,7 @@ public sealed class LlamaSupervisor : IDisposable
     {
         var minutes = _settings.Snapshot().IdleUnloadMinutes;
         if (minutes <= 0) return;
+        if (_busy) return;
         if (State != "ready") return;
 
         DateTime last;
@@ -306,8 +319,8 @@ public sealed class LlamaSupervisor : IDisposable
                 if (!process.HasExited)
                 {
                     process.Kill(entireProcessTree: true);
-                    await process.WaitForExitAsync(new CancellationTokenSource(TimeSpan.FromSeconds(8)).Token)
-                        .ConfigureAwait(false);
+                    using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                    await process.WaitForExitAsync(waitCts.Token).ConfigureAwait(false);
                 }
             }
             catch
@@ -369,6 +382,10 @@ public sealed class LlamaSupervisor : IDisposable
         {
             _log.Warn("backend", $"llama log pump ended: {ex.Message}");
         }
+        finally
+        {
+            try { reader.Dispose(); } catch { }
+        }
     }
 
     private static int TryExitCode(Process process)
@@ -381,16 +398,19 @@ public sealed class LlamaSupervisor : IDisposable
     {
         Process? process;
         WindowsJob? job;
+        CancellationTokenSource? pump;
         lock (_sync)
         {
             process = _process;
             job = _job;
+            pump = _pumpCts;
             _process = null;
             _job = null;
+            _pumpCts = null;
             _state = "stopped";
         }
 
-        try { _pumpCts?.Cancel(); } catch { }
+        try { pump?.Cancel(); } catch { }
         try { job?.Terminate(); } catch { }
         try
         {
@@ -405,6 +425,7 @@ public sealed class LlamaSupervisor : IDisposable
         {
             try { process?.Dispose(); } catch { }
             try { job?.Dispose(); } catch { }
+            try { pump?.Dispose(); } catch { }
         }
     }
 

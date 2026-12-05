@@ -1,0 +1,180 @@
+<UserControl x:Class="LolikStudio.Views.LocalApiView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:LolikStudio.Services"
+             xmlns:vm="clr-namespace:LolikStudio.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             d:DataContext="{d:DesignInstance Type=vm:LocalApiViewModel}"
+             mc:Ignorable="d">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1*" />
+                <ColumnDefinition Width="1.15*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- ============ Server / key ============ -->
+            <StackPanel Margin="0,0,14,0">
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Style="{StaticResource StatusDot}" Width="8" Height="8"
+                                         Fill="{Binding IsRunning, Converter={StaticResource BoolToBrush}}" />
+                                <TextBlock Text="{Binding StatusText}" FontSize="15" FontWeight="SemiBold" Margin="8,0,0,0" />
+                            </StackPanel>
+                            <Border Grid.Column="1" Style="{StaticResource Pill}">
+                                <TextBlock Text="{Binding AuthText}" Style="{StaticResource PillText}" />
+                            </Border>
+                        </Grid>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                            <StackPanel Margin="0,0,12,0">
+                                <TextBlock Text="{loc:Loc port}" Style="{StaticResource Text.Label}" />
+                                <TextBox Width="110" Text="{Binding Port, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel VerticalAlignment="Bottom" Margin="0,0,12,2">
+                                <CheckBox Content="{loc:Loc lan_access}" IsChecked="{Binding Lan}" />
+                                <TextBlock Text="{loc:Loc lan_warning}" Foreground="{DynamicResource Brush.Warn}"
+                                           FontSize="10.5" TextWrapping="Wrap" MaxWidth="250" Margin="0,5,0,0"
+                                           Visibility="{Binding LanWarning, Converter={StaticResource NullToVis}}" />
+                            </StackPanel>
+                            <StackPanel VerticalAlignment="Bottom" Margin="0,0,0,2">
+                                <CheckBox Content="{loc:Loc require_auth}" IsChecked="{Binding RequireKey}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                            <Button Content="{loc:Loc start_server}" Style="{StaticResource AccentButton}"
+                                    Command="{Binding StartCommand}" MinWidth="140" />
+                            <Button Content="{loc:Loc stop_server}" Style="{StaticResource DangerButton}"
+                                    Command="{Binding StopCommand}" Margin="8,0,0,0" MinWidth="130" />
+                            <Button Content="{loc:Loc refresh}" Style="{StaticResource GhostButton}"
+                                    Command="{Binding RefreshCommand}" Margin="8,0,0,0" />
+                        </StackPanel>
+
+                        <TextBlock Text="{Binding Status}" FontSize="11.5" Foreground="{DynamicResource Brush.Warn}"
+                                   TextWrapping="Wrap" Margin="0,12,0,0"
+                                   Visibility="{Binding Status, Converter={StaticResource NullToVis}}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="{loc:Loc api_key}" Style="{StaticResource Text.H2}" Margin="0,0,0,10" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding KeyDisplay}" FontFamily="{StaticResource Font.Mono}" FontSize="13"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <Button Grid.Column="1" Content="{loc:Loc rotate_key}" Style="{StaticResource GhostButton}"
+                                    Command="{Binding RotateKeyCommand}" />
+                        </Grid>
+                        <StackPanel Margin="0,10,0,0" Visibility="{Binding HasFullKey, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{loc:Loc full_key_once}" Style="{StaticResource Text.Label}" />
+                            <TextBox Text="{Binding FullKeyDisplay, Mode=OneWay}" IsReadOnly="True"
+                                     FontFamily="{StaticResource Font.Mono}" FontSize="11.5" />
+                        </StackPanel>
+                        <TextBlock Text="{loc:Loc security_hint}" Style="{StaticResource Text.Caption}"
+                                   TextWrapping="Wrap" Margin="0,10,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="{loc:Loc base_url}" Style="{StaticResource Text.H2}" Margin="0,0,0,10" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Background="{DynamicResource Brush.BgInput}" CornerRadius="8" Padding="10,8"
+                                    BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1">
+                                <TextBlock Text="{Binding BaseUrl}" FontFamily="{StaticResource Font.Mono}" FontSize="12"
+                                           Foreground="{DynamicResource Brush.Accent}" TextTrimming="CharacterEllipsis" />
+                            </Border>
+                            <Button Grid.Column="1" Content="&#xE8C8;" Style="{StaticResource IconButton}"
+                                    Command="{Binding CopyCommand}" CommandParameter="{Binding BaseUrl}"
+                                    ToolTip="{loc:Loc copy_base_url}" Margin="6,0,0,0" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="{loc:Loc active_requests}" Style="{StaticResource Text.Label}" />
+                            <TextBlock Text="{Binding RequestsText}" FontSize="12.5" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="{loc:Loc uptime}" Style="{StaticResource Text.Label}" />
+                            <TextBlock Text="{Binding UptimeText}" FontFamily="{StaticResource Font.Mono}" FontSize="12.5" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="{loc:Loc base_url}" Style="{StaticResource Text.Label}" />
+                            <TextBlock Text="{Binding UiBaseUrl}" FontFamily="{StaticResource Font.Mono}" FontSize="11.5"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </StackPanel>
+
+            <!-- ============ Snippets ============ -->
+            <Border Grid.Column="1" Style="{StaticResource Card}" VerticalAlignment="Top">
+                <StackPanel>
+                    <TextBlock Text="{loc:Loc api_usage_title}" Style="{StaticResource Text.H2}" />
+                    <TextBlock Text="{loc:Loc snippet_hint}" Style="{StaticResource Text.Caption}"
+                               TextWrapping="Wrap" Margin="0,4,0,12" />
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <ToggleButton Content="{loc:Loc snippet_opencode}" Style="{StaticResource SegButton}"
+                                      IsChecked="{Binding IsOpenCodeSelected, Mode=OneWay}"
+                                      Command="{Binding SelectSnippetCommand}" CommandParameter="0" Margin="0,0,6,0" />
+                        <ToggleButton Content="{loc:Loc snippet_python}" Style="{StaticResource SegButton}"
+                                      IsChecked="{Binding IsPythonSelected, Mode=OneWay}"
+                                      Command="{Binding SelectSnippetCommand}" CommandParameter="1" Margin="0,0,6,0" />
+                        <ToggleButton Content="{loc:Loc snippet_curl}" Style="{StaticResource SegButton}"
+                                      IsChecked="{Binding IsCurlSelected, Mode=OneWay}"
+                                      Command="{Binding SelectSnippetCommand}" CommandParameter="2" />
+                    </StackPanel>
+
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBox Text="{Binding SnippetText, Mode=OneWay}" IsReadOnly="True"
+                                 AcceptsReturn="True" TextWrapping="NoWrap"
+                                 FontFamily="{StaticResource Font.Mono}" FontSize="12"
+                                 Background="{DynamicResource Brush.CodeBg}"
+                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                 Height="380" />
+                        <Grid Grid.Row="1" Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{loc:Loc security_hint}" Style="{StaticResource Text.Caption}"
+                                       TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Content="{loc:Loc copy_snippet}" Style="{StaticResource AccentButton}"
+                                    Command="{Binding CopyCommand}" CommandParameter="{Binding SnippetText}" />
+                        </Grid>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

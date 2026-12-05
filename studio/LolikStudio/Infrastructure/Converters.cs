@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Data;
+using LolikStudio.Services;
 
 namespace LolikStudio.Infrastructure;
 
@@ -11,6 +12,14 @@ public sealed class InverseBoolConverter : IValueConverter
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
         => value is bool b ? !b : false;
+}
+
+public sealed class InverseBoolToVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+        => value is bool b && b ? Visibility.Collapsed : Visibility.Visible;
+
+    public object ConvertBack(object value, Type t, object p, CultureInfo c) => throw new NotSupportedException();
 }
 
 public sealed class NullToVisibilityConverter : IValueConverter
@@ -107,9 +116,9 @@ public static class Fmt
         var local = utc.Value.Kind == DateTimeKind.Utc ? utc.Value.ToLocalTime() : utc.Value;
         var delta = DateTime.Now - local;
         if (delta.TotalMinutes < 1) return L.T("time_now");
-        if (delta.TotalHours < 1) return LocalizationService.F("time_min_ago", (int)delta.TotalMinutes);
-        if (delta.TotalDays < 1) return LocalizationService.F("time_hour_ago", (int)delta.TotalHours);
-        if (delta.TotalDays < 7) return LocalizationService.F("time_day_ago", (int)delta.TotalDays);
+        if (delta.TotalHours < 1) return L.F("time_min_ago", (int)delta.TotalMinutes);
+        if (delta.TotalDays < 1) return L.F("time_hour_ago", (int)delta.TotalHours);
+        if (delta.TotalDays < 7) return L.F("time_day_ago", (int)delta.TotalDays);
         return local.ToString("d MMM", CultureInfo.CurrentCulture);
     }
 

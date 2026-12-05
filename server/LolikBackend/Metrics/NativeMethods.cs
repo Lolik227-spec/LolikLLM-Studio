@@ -76,7 +76,7 @@ internal static class NativeMethods
         try
         {
             using var key = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
-            return key?.GetValue("ProcessorNameString") as string;
+            return (key?.GetValue("ProcessorNameString") as string)?.Trim();
         }
         catch
         {

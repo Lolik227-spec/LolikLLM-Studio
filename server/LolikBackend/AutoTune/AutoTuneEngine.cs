@@ -162,6 +162,7 @@ public sealed class AutoTuneEngine
         var bestByMode = new Dictionary<string, (TrialCandidate Candidate, TrialMeasurement Measurement)>(StringComparer.OrdinalIgnoreCase);
         (TrialCandidate Candidate, TrialMeasurement Measurement)? globalBest = null;
         var consecutiveStartupFailures = 0;
+        _supervisor.SetBusy(true);
 
         try
         {
@@ -313,6 +314,7 @@ public sealed class AutoTuneEngine
         }
         finally
         {
+            _supervisor.SetBusy(false);
             try { await _supervisor.StopAsync(CancellationToken.None).ConfigureAwait(false); } catch { }
             lock (_lock)
             {

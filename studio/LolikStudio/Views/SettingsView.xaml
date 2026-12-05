@@ -1,0 +1,178 @@
+<UserControl x:Class="LolikStudio.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:LolikStudio.Services"
+             xmlns:vm="clr-namespace:LolikStudio.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             d:DataContext="{d:DesignInstance Type=vm:SettingsViewModel}"
+             mc:Ignorable="d">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1*" />
+                <ColumnDefinition Width="1*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- ============ General ============ -->
+            <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="{loc:Loc general}" Style="{StaticResource Text.H2}" Margin="0,0,0,12" />
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,6,0">
+                                <TextBlock Text="{loc:Loc language}" Style="{StaticResource Text.Label}" />
+                                <ComboBox ItemsSource="{Binding Languages}"
+                                          SelectedItem="{Binding SelectedLanguage, Mode=TwoWay}"
+                                          DisplayMemberPath="Label" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="6,0,0,0">
+                                <TextBlock Text="{loc:Loc theme}" Style="{StaticResource Text.Label}" />
+                                <ComboBox ItemsSource="{Binding Themes}"
+                                          SelectedItem="{Binding SelectedTheme, Mode=TwoWay}"
+                                          DisplayMemberPath="Label" />
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Text="{loc:Loc backend_url}" Style="{StaticResource Text.Label}" Margin="0,14,0,5" />
+                        <TextBox Text="{Binding BackendUrl, UpdateSourceTrigger=LostFocus}"
+                                 FontFamily="{StaticResource Font.Mono}" />
+                        <TextBlock Text="{loc:Loc backend_url_hint}" Style="{StaticResource Text.Caption}"
+                                   Margin="0,4,0,0" TextWrapping="Wrap" />
+
+                        <TextBlock Text="{loc:Loc model_dir}" Style="{StaticResource Text.Label}" Margin="0,14,0,5" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox Text="{Binding ModelDir, UpdateSourceTrigger=LostFocus}" />
+                            <Button Grid.Column="1" Content="&#xE8B7;" Style="{StaticResource IconButton}"
+                                    Command="{Binding BrowseModelDirCommand}" Margin="6,0,0,0" />
+                        </Grid>
+
+                        <TextBlock Text="{loc:Loc llama_path}" Style="{StaticResource Text.Label}" Margin="0,14,0,5" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox Text="{Binding LlamaPath, UpdateSourceTrigger=LostFocus}"
+                                     FontFamily="{StaticResource Font.Mono}" FontSize="12" />
+                            <Button Grid.Column="1" Content="&#xE8B7;" Style="{StaticResource IconButton}"
+                                    Command="{Binding BrowseLlamaPathCommand}" Margin="6,0,0,0" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="{loc:Loc ports}" Style="{StaticResource Text.H2}" Margin="0,0,0,12" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,6,0">
+                                <TextBlock Text="{loc:Loc control_port}" Style="{StaticResource Text.Label}" />
+                                <TextBox Text="{Binding ControlPort, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="6,0,6,0">
+                                <TextBlock Text="{loc:Loc api_port}" Style="{StaticResource Text.Label}" />
+                                <TextBox Text="{Binding ApiPort, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="6,0,0,0">
+                                <TextBlock Text="{loc:Loc idle_unload}" Style="{StaticResource Text.Label}" />
+                                <TextBox Text="{Binding IdleUnload, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Text="{loc:Loc idle_unload_hint}" Style="{StaticResource Text.Caption}"
+                                   Margin="0,6,0,0" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- ============ Privacy / about ============ -->
+            <StackPanel Grid.Column="1">
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="{loc:Loc privacy}" Style="{StaticResource Text.H2}" Margin="0,0,0,10" />
+                        <CheckBox Content="{loc:Loc auto_api_key}" IsChecked="{Binding AutoApiKey}" Margin="0,4" />
+                        <CheckBox Content="{loc:Loc redact_logs}" IsChecked="{Binding RedactLogs}" Margin="0,4" />
+                        <CheckBox Content="{loc:Loc share_diagnostics}" IsChecked="{Binding ShareDiagnostics}" Margin="0,4" />
+                        <CheckBox Content="{loc:Loc save_reasoning}" IsChecked="{Binding SaveReasoning}" Margin="0,4" />
+                        <CheckBox Content="{loc:Loc allow_lan}" IsChecked="{Binding AllowLan}" Margin="0,4" />
+
+                        <Border Style="{StaticResource Divider}" Margin="0,12,0,10" />
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="{loc:Loc data_folder}" Style="{StaticResource Text.Label}" Margin="0" />
+                                <TextBlock Text="{Binding DataFolder}" FontFamily="{StaticResource Font.Mono}"
+                                           FontSize="11" Foreground="{DynamicResource Brush.TextDim}"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Content="{loc:Loc open_folder}" Style="{StaticResource GhostButton}"
+                                    Command="{Binding OpenDataFolderCommand}" VerticalAlignment="Center"
+                                    Margin="8,0,0,0" />
+                        </Grid>
+
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{loc:Loc storage}" Style="{StaticResource Text.Label}" Margin="0"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="{Binding DbKind}" FontFamily="{StaticResource Font.Mono}"
+                                       FontSize="12" Foreground="{DynamicResource Brush.Accent}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="{loc:Loc test_connection}" Style="{StaticResource Text.H2}" Margin="0,0,0,10" />
+                        <Button Content="{loc:Loc test_connection}" Style="{StaticResource GhostButton}"
+                                Command="{Binding TestConnectionCommand}" HorizontalAlignment="Left" />
+                        <TextBlock Text="{Binding Status}" FontSize="11.5" Foreground="{DynamicResource Brush.Accent}"
+                                   TextWrapping="Wrap" Margin="0,10,0,0"
+                                   Visibility="{Binding HasStatus, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="{loc:Loc about}" Style="{StaticResource Text.H2}" Margin="0,0,0,8" />
+                        <TextBlock Text="{loc:Loc about_text}" FontSize="12" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource Brush.TextDim}" />
+                        <Grid Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{loc:Loc version}" Style="{StaticResource Text.Caption}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="0.1.0" FontFamily="{StaticResource Font.Mono}"
+                                       FontSize="11.5" Margin="8,0,0,0" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Button Content="{loc:Loc save_settings}" Style="{StaticResource AccentButton}"
+                        Command="{Binding SaveCommand}" HorizontalAlignment="Stretch" Margin="0,14,0,0"
+                        MinHeight="40" />
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

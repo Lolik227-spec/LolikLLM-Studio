@@ -64,7 +64,7 @@ return { LLM_FFN_EXPS_REGEX, ggml_backend_cpu_buffer_type() };
 `-ncmoe N` emits one anchored pattern per layer (`blk\.<i>...`, `common/common.h:1300-1302`,
 `1308-1315`). `-ot` is matched with `std::regex_search` against the whole tensor name in
 `src/llama-model-loader.cpp:1369-1448`; when a CPU override is selected the loader also
-reselection among CPU extra buffer types, and it warns if mmap is on
+reselects among CPU extra buffer types, and it warns if mmap is on
 (`src/llama-model-loader.cpp:1394-1405`).
 
 **Hard limit: there is no per-expert or per-slice assignment.** Expert weights are single
@@ -200,8 +200,8 @@ expert cache                 5.1-5.5 GB
 At 1.89 MB/slot that is **2700-2900 slots**. The cache competes over
 `40 * 256 = 10240` (layer, expert) pairs, so uniform coverage is 26-28%. Routing is skewed,
 so the realized hit rate will be higher; the ClassLRU/CRF design exists precisely to exploit
-that skew. A defensible planning range is **30-45% hit rate**, with 45% being optimistic and
-unmeasured on this exact model.
+that skew. A defensible planning range is **30-45% hit rate** **[estimate]**, with 45% being
+the optimistic end and unmeasured on this exact model.
 
 Traffic consequence:
 

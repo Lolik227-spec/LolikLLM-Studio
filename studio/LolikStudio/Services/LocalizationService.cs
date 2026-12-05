@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Windows.Data;
 using System.Windows.Markup;
+using LolikStudio.Infrastructure;
 
 namespace LolikStudio.Services;
 
