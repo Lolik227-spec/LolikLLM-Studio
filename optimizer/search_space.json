@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "hardware": {
+    "gpu": "NVIDIA GeForce RTX 2060 SUPER",
+    "vramMb": 8192,
+    "cpu": "AMD Ryzen 5 5500",
+    "physicalCores": 6,
+    "logicalCores": 12,
+    "ramMb": 32768,
+    "ramType": "DDR4-3200 dual channel"
+  },
+  "constraints": {
+    "vramHeadroomMb": 384,
+    "maxTrialSeconds": 240,
+    "invalidIfSharedVramGrowsMb": 256,
+    "invalidIfStartupFails": 2
+  },
+  "axes": {
+    "nCpuMoe": [26, 28, 30, 32, 34, 36, 38, 40],
+    "threads": [6, 8, 12],
+    "kvCache": [
+      { "k": "q8_0", "v": "q8_0" },
+      { "k": "f16", "v": "f16" },
+      { "k": "q8_0", "v": "f16" }
+    ],
+    "batch": [
+      { "batch": 2048, "ubatch": 512 },
+      { "batch": 1024, "ubatch": 256 },
+      { "batch": 512, "ubatch": 128 }
+    ],
+    "flashAttn": ["on"],
+    "mmap": [true, false],
+    "spec": [
+      { "type": "off" },
+      { "type": "draft-dflash2", "nMax": 3 },
+      { "type": "draft-dflash2", "nMax": 5 },
+      { "type": "draft-dflash2", "nMax": 7 }
+    ]
+  },
+  "modes": {
+    "stable":   { "search": ["nCpuMoe", "threads"], "spec": false, "note": "only changes proven safe; no experimental kernels" },
+    "balanced": { "search": ["nCpuMoe", "threads", "batch"], "spec": true, "note": "speculation allowed if it wins on 2 prompt classes" },
+    "turbo":    { "search": ["nCpuMoe", "threads", "batch", "kvCache", "mmap"], "spec": true, "note": "all verified speedups" },
+    "experimental": { "search": ["*"], "spec": true, "note": "unproven kernels and caches" },
+    "lowmem":   { "search": ["nCpuMoe", "threads"], "vramHeadroomMb": 1024, "spec": false }
+  },
+  "scoring": {
+    "primary": "median decode t/s over dialog+code prompts",
+    "guard": {
+      "minPrefillTpsRatio": 0.9,
+      "maxTtftMs": 60000,
+      "requireGreedyMatch": ["stable"],
+      "minQualityScore": 0.95
+    }
+  }
+}
