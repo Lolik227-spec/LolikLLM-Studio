@@ -104,7 +104,8 @@ Hardware as listed above. Engine: llama.cpp fork at `db7654fe` + Lolik patches, 
 ## Installation
 
 1. Download the release archive (or clone this repository and run
-   `scripts\build_portable.ps1 -Version 1.0.1`).
+   `scripts\build_portable.ps1 -Version 1.0.1`; the engine changes are in
+   `patches/lolik-engine-1.0.1.patch` on top of llama.cpp `db7654fe`).
 2. Extract it to a folder of your choice.
 3. Put the model files in `models\` (see below).
 4. Start `LolikLLM.cmd` (or `LolikStudio.exe`) and pick a mode.

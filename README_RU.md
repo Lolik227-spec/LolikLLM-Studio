@@ -103,7 +103,8 @@ Smart каждый токен читает ~21,9 ГБ экспертных ве�
 ## Установка
 
 1. Скачайте архив релиза (или клонируйте репозиторий и выполните
-   `scripts\build_portable.ps1 -Version 1.0.1`).
+   `scripts\build_portable.ps1 -Version 1.0.1`; изменения движка лежат в
+   `patches/lolik-engine-1.0.1.patch` поверх llama.cpp `db7654fe`).
 2. Распакуйте в любую папку.
 3. Положите файлы моделей в `models\` (см. ниже).
 4. Запустите `LolikLLM.cmd` (или `LolikStudio.exe`) и выберите режим.
