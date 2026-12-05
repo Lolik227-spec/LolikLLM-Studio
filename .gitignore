@@ -1,0 +1,22 @@
+# build outputs
+bin/
+obj/
+core/build/
+core/llama.cpp/build/
+tools/
+*.user
+.vs/
+
+# models & results are local
+models/*
+!models/README.md
+results/*
+!results/README.md
+logs/
+*.gguf
+*.part
+
+# local state
+*.db
+*.db-wal
+*.db-shm
