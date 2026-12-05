@@ -37,7 +37,7 @@ public sealed class LocalizationService : INotifyPropertyChanged
         {
             var asm = Assembly.GetExecutingAssembly();
             var name = asm.GetManifestResourceNames()
-                .FirstOrDefault(n => n.EndsWith($"Strings.{lang}.json", StringComparison.OrdinalIgnoreCase));
+                .FirstOrDefault(n => n.EndsWith($"Strings-{lang}.json", StringComparison.OrdinalIgnoreCase));
             if (name == null)
             {
                 Log.Warn($"Localization dictionary not found for {lang}");

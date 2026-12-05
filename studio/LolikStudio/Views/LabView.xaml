@@ -223,7 +223,9 @@
         </Grid>
 
         <!-- ============ AutoTune ============ -->
-        <StackPanel Grid.Column="1">
+        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+        <StackPanel>
             <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                 <StackPanel>
                     <Grid>
@@ -358,5 +360,6 @@
                 </DockPanel>
             </Border>
         </StackPanel>
+        </ScrollViewer>
     </Grid>
 </UserControl>

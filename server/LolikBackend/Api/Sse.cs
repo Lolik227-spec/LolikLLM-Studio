@@ -33,4 +33,11 @@ public static class Sse
         await ctx.Response.WriteAsync(": ping\n\n", ct);
         await ctx.Response.Body.FlushAsync(ct);
     }
+
+    /// <summary>Terminates an OpenAI-style SSE stream so clients that wait for [DONE] can stop.</summary>
+    public static async Task DoneAsync(HttpContext ctx, CancellationToken ct)
+    {
+        await ctx.Response.WriteAsync("data: [DONE]\n\n", ct);
+        await ctx.Response.Body.FlushAsync(ct);
+    }
 }

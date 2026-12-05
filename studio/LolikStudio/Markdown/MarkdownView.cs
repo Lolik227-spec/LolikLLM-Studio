@@ -110,6 +110,15 @@ public sealed class MarkdownView : ContentControl
 
         if (IsStreaming)
         {
+            // Reuse the plain-text block: recreating it on every flush forces a full
+            // re-measure of the item and the scroll viewer on each streamed delta.
+            if (Content is TextBlock live)
+            {
+                if (!string.Equals(live.Text, md, StringComparison.Ordinal))
+                    live.Text = md;
+                return;
+            }
+
             Content = new TextBlock
             {
                 Text = md,

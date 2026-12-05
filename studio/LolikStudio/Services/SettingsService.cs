@@ -21,6 +21,18 @@ public sealed class AppSettings
     public bool ShareDiagnostics { get; set; } = false;
     public bool SaveReasoning { get; set; } = true;
 
+    // ---- Lolik Context Engine -------------------------------------------------------------
+    /// <summary>Structured project memory + retrieval in the working context.</summary>
+    public bool ContextEngineEnabled { get; set; } = true;
+    /// <summary>Automatic compaction between requests. Off until the user opts in.</summary>
+    public bool AutoCompact { get; set; } = false;
+    /// <summary>Percent of the effective context at which the UI suggests compacting.</summary>
+    public int CompactSuggestPercent { get; set; } = 70;
+    /// <summary>Percent at which an enabled auto-compact is applied between requests.</summary>
+    public int CompactApplyPercent { get; set; } = 90;
+    /// <summary>Let the backend drop DFlash / adjust placement when VRAM is short.</summary>
+    public bool AutoAdaptRuntime { get; set; } = false;
+
     /// <summary>
     /// Full local API key, persisted so the GUI can authenticate its own loopback
     /// `/v1/*` requests after a restart. Never logged or displayed in the UI.

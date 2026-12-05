@@ -89,7 +89,7 @@ restores the same process to 36.4 t/s, so this is contention for the GPU, not a 
 | 4 / 6 / 8 / 10 threads at nCpuMoe 30 | 20.8 / 20.7 / 20.4 / 19.9 |
 
 Thread count and clock locking barely move the number: the CPU expert path is latency-bound
-around 8-9 GB/s of effective weight streaming, not bandwidth-bound (34.6 GB/s available).
+around 8-9 GB/s of effective weight streaming, not bandwidth-bound (≈30.5 GB/s measured streaming read).
 
 ## Why 70 t/s is not reachable on this hardware
 

@@ -93,6 +93,15 @@ public sealed class LlamaSupervisor : IDisposable
         }
     }
 
+    /// <summary>Recent engine output, used for post-launch GPU-fallback verification.</summary>
+    public string[] LogSnapshot(int max = 600)
+    {
+        lock (_sync)
+        {
+            return _tail.TakeLast(Math.Clamp(max, 1, 2000)).ToArray();
+        }
+    }
+
     public void Touch()
     {
         lock (_sync) _lastActivity = DateTime.UtcNow;
@@ -112,17 +121,51 @@ public sealed class LlamaSupervisor : IDisposable
         ProfileArgs args,
         string? modelId,
         string? profileId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Action<string, int, string>? progress = null)
     {
         if (_runtime.TestMode)
             throw new InvalidOperationException(
                 "Model loading is disabled in test mode (--test-mode). Start the backend without that flag to load a model.");
 
+        if (args.PreferRepack == true)
+        {
+            try
+            {
+                return await StartCoreAsync(modelPath, args, modelId, profileId, allowRepack: true, ct, progress)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                // A repack buffer allocation or a repack kernel failure must never leave the user
+                // without a working model: retry once on the reference MoE path.
+                _log.Warn("backend",
+                    $"llama-server failed to start with CPU_REPACK enabled; retrying without it. {ex.Message}");
+                return await StartCoreAsync(modelPath, args, modelId, profileId, allowRepack: false, ct, progress)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        return await StartCoreAsync(modelPath, args, modelId, profileId, allowRepack: false, ct, progress)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<StartResult> StartCoreAsync(
+        string modelPath,
+        ProfileArgs args,
+        string? modelId,
+        string? profileId,
+        bool allowRepack,
+        CancellationToken ct = default,
+        Action<string, int, string>? progress = null)
+    {
+        Report(progress, "queued", 4, "Waiting for the previous model operation to finish.");
         await _op.WaitAsync(ct).ConfigureAwait(false);
         var failed = false;
         string? failure = null;
         try
         {
+            if (IsRunning) Report(progress, "stopping", 8, "Stopping the current llama-server process.");
             await StopInternalAsync().ConfigureAwait(false);
 
             var settings = _settings.Snapshot();
@@ -148,6 +191,18 @@ public sealed class LlamaSupervisor : IDisposable
                 RedirectStandardError = true,
             };
             foreach (var arg in argv) psi.ArgumentList.Add(arg);
+
+            // Opt-in engine experiment: route CPU-resident MoE expert tensors through the
+            // CPU_REPACK Q4_Kx8 kernels. The repack buffer replaces the host buffer for those
+            // tensors (same size, one allocation per bucket), so it does not duplicate weights.
+            // GPU-resident layers are never affected: llama-model-loader only allows repack when
+            // the tensor already belongs to the CPU buffer list. LOLIK_PREFER_REPACK_LAYERS can
+            // still restrict the set, e.g. "0-7" for a quick A/B.
+            if (allowRepack)
+                psi.Environment["LOLIK_PREFER_REPACK"] =
+                    Environment.GetEnvironmentVariable("LOLIK_PREFER_REPACK") ?? "all";
+            else
+                psi.Environment.Remove("LOLIK_PREFER_REPACK");
 
             var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
             try
@@ -183,13 +238,17 @@ public sealed class LlamaSupervisor : IDisposable
                 _tail.Clear();
             }
 
+            Report(progress, "loading", 20, "llama-server process started; loading weights.");
+
             process.Exited += (_, _) => OnProcessExited(process);
             _ = Task.Run(() => PumpAsync(process.StandardOutput, pumpCts.Token), CancellationToken.None);
             _ = Task.Run(() => PumpAsync(process.StandardError, pumpCts.Token), CancellationToken.None);
 
             var timeoutSeconds = Math.Clamp(settings.HealthTimeoutSec, 5, 1800);
-            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(timeoutSeconds);
+            var startedAt = DateTime.UtcNow;
+            var deadline = startedAt + TimeSpan.FromSeconds(timeoutSeconds);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var lastPercent = 20;
 
             while (DateTime.UtcNow < deadline)
             {
@@ -212,8 +271,17 @@ public sealed class LlamaSupervisor : IDisposable
                         _loadedAt = DateTime.UtcNow;
                         _lastActivity = DateTime.UtcNow;
                     }
+                    Report(progress, "ready", 100, "llama-server is ready.");
                     _log.Info("backend", $"llama-server is ready on 127.0.0.1:{port} (pid {process.Id}).");
                     return new StartResult(process.Id, port, ContextSize, modelPath);
+                }
+
+                var elapsed = (DateTime.UtcNow - startedAt).TotalSeconds;
+                var percent = 25 + (int)Math.Clamp(elapsed / timeoutSeconds * 65, 0, 65);
+                if (percent > lastPercent)
+                {
+                    lastPercent = percent;
+                    Report(progress, "warming", percent, "Waiting for llama-server to become healthy.");
                 }
 
                 await Task.Delay(400, linked.Token).ConfigureAwait(false);
@@ -227,6 +295,7 @@ public sealed class LlamaSupervisor : IDisposable
             failed = true;
             failure = ex.Message;
             _log.Error("backend", ex.Message);
+            Report(progress, "failed", 100, ex.Message);
             throw;
         }
         finally
@@ -311,21 +380,43 @@ public sealed class LlamaSupervisor : IDisposable
 
         try { pump?.Cancel(); } catch { }
 
+        string? stopError = null;
         if (process is not null)
         {
-            try { job?.Terminate(); } catch { }
+            int? pid = null;
+            try { pid = process.Id; } catch { }
+
             try
             {
+                try { job?.Terminate(); } catch { }
                 if (!process.HasExited)
                 {
                     process.Kill(entireProcessTree: true);
                     using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-                    await process.WaitForExitAsync(waitCts.Token).ConfigureAwait(false);
+                    try
+                    {
+                        await process.WaitForExitAsync(waitCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // The old engine may still hold VRAM. Kill again and fail hard rather than
+                        // let a caller start a second engine on top of it.
+                        try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+                        if (!process.HasExited)
+                            stopError =
+                                $"llama-server (pid {pid?.ToString() ?? "?"}) did not exit within 8s " +
+                                "of the kill request; refusing to continue while it may still hold VRAM.";
+                    }
                 }
             }
-            catch
+            catch (Exception ex)
             {
                 try { if (!process.HasExited) process.Kill(true); } catch { }
+                bool exited;
+                try { exited = process.HasExited; } catch { exited = false; }
+                if (!exited)
+                    stopError ??=
+                        $"llama-server (pid {pid?.ToString() ?? "?"}) could not be stopped: {ex.Message}";
             }
             finally
             {
@@ -335,6 +426,12 @@ public sealed class LlamaSupervisor : IDisposable
 
         try { job?.Dispose(); } catch { }
         try { pump?.Dispose(); } catch { }
+
+        if (stopError is not null)
+        {
+            _log.Error("backend", stopError);
+            throw new InvalidOperationException(stopError);
+        }
 
         if (process is not null) _log.Info("backend", "llama-server stopped.");
     }
@@ -366,7 +463,7 @@ public sealed class LlamaSupervisor : IDisposable
                 lock (_sync)
                 {
                     _tail.Enqueue(line);
-                    while (_tail.Count > 200) _tail.Dequeue();
+                    while (_tail.Count > 800) _tail.Dequeue();
                 }
 
                 var lower = line.ToLowerInvariant();
@@ -391,6 +488,13 @@ public sealed class LlamaSupervisor : IDisposable
     private static int TryExitCode(Process process)
     {
         try { return process.ExitCode; } catch { return -1; }
+    }
+
+    private static void Report(Action<string, int, string>? progress, string phase, int percent, string message)
+    {
+        if (progress is null) return;
+        try { progress(phase, Math.Clamp(percent, 0, 100), message); }
+        catch { /* a progress sink must never break a launch */ }
     }
 
     /// <summary>Synchronous safety net used by ApplicationStopping / ProcessExit.</summary>

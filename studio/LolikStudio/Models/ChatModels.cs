@@ -30,6 +30,11 @@ public sealed class StoredMessage
     public int? Tokens { get; set; }
     public double? Tps { get; set; }
     public double? ElapsedMs { get; set; }
+    // Optional generation telemetry (server-reported). Null for older history files.
+    public bool? TpsEstimated { get; set; }
+    public double? PromptTps { get; set; }
+    public double? DraftN { get; set; }
+    public double? DraftNAccepted { get; set; }
     public long Seq { get; set; }
     public List<AttachmentData> Attachments { get; set; } = new();
 }

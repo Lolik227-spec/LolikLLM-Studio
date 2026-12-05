@@ -97,6 +97,32 @@
                                    Margin="0,6,0,0" />
                     </StackPanel>
                 </Border>
+
+                <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                    <StackPanel>
+                        <TextBlock Text="{loc:Loc ctx_settings_title}" Style="{StaticResource Text.H2}" Margin="0,0,0,10" />
+                        <CheckBox Content="{loc:Loc ctx_engine}" IsChecked="{Binding ContextEngine}" Margin="0,4" />
+                        <TextBlock Text="{loc:Loc ctx_engine_hint}" Style="{StaticResource Text.Caption}"
+                                   Margin="0,0,0,8" TextWrapping="Wrap" />
+                        <CheckBox Content="{loc:Loc ctx_auto_compact}" IsChecked="{Binding AutoCompact}" Margin="0,4" />
+                        <TextBlock Text="{loc:Loc ctx_auto_compact_hint}" Style="{StaticResource Text.Caption}"
+                                   Margin="0,0,0,8" TextWrapping="Wrap" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,6,0">
+                                <TextBlock Text="{loc:Loc ctx_suggest_pct}" Style="{StaticResource Text.Label}" />
+                                <TextBox Text="{Binding CompactSuggest, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="6,0,0,0">
+                                <TextBlock Text="{loc:Loc ctx_apply_pct}" Style="{StaticResource Text.Label}" />
+                                <TextBox Text="{Binding CompactApply, UpdateSourceTrigger=LostFocus}" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
             </StackPanel>
 
             <!-- ============ Privacy / about ============ -->
@@ -163,7 +189,7 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{loc:Loc version}" Style="{StaticResource Text.Caption}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1" Text="0.1.0" FontFamily="{StaticResource Font.Mono}"
+                            <TextBlock Grid.Column="1" Text="{Binding AppVersion}" FontFamily="{StaticResource Font.Mono}"
                                        FontSize="11.5" Margin="8,0,0,0" />
                         </Grid>
                     </StackPanel>

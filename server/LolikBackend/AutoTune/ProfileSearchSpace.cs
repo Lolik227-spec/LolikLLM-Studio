@@ -106,7 +106,7 @@ public static class ProfileSearchSpace
                 CacheTypeV = kv,
                 FlashAttn = fa ? "on" : "off",
                 Mmap = true,
-                SpecType = spec ? "draft-dflash2" : null,
+                SpecType = spec ? "draft-dflash" : null,
                 SpecNMax = spec ? 7 : null,
                 SpecDraftModelPath = spec ? draftModelPath : null,
                 ExpertCacheMb = 0,

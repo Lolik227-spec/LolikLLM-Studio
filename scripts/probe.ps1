@@ -15,7 +15,10 @@ param(
     [int]$Threads = 6,
     [int]$Batch = 2048,
     [int]$UBatch = 512,
-    [int]$WaitSec = 240
+    [int]$WaitSec = 240,
+    # When set, run the coding-edit benchmark against this file instead of bench.mjs.
+    [string]$EditContext = '',
+    [string]$EditTask = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -54,16 +57,28 @@ $row = [ordered]@{ name = $Name; ts = (Get-Date).ToString('o'); args = ($Args -j
                    loadSec = $loadSec; vramUsedMb = [int]$vram[0]; vramTotalMb = [int]$vram[1] }
 
 try {
-    $benchOut = & node "$root\benchmarks\bench.mjs" --url "http://127.0.0.1:$Port/v1" --model ornith --profile $Name --tokens $Tokens --repeat $Repeat --suite $Suite 2>&1
+    if ($EditContext) {
+        $benchOut = & node "$root\benchmarks\bench_edit.mjs" --url "http://127.0.0.1:$Port/v1" --model ornith --profile $Name --tokens $Tokens --repeat $Repeat --context $EditContext --task $EditTask 2>&1
+    } else {
+        $benchOut = & node "$root\benchmarks\bench.mjs" --url "http://127.0.0.1:$Port/v1" --model ornith --profile $Name --tokens $Tokens --repeat $Repeat --suite $Suite 2>&1
+    }
     $benchOut | ForEach-Object { Write-Host $_ }
     $jsonPath = ($benchOut | Where-Object { $_ -like 'written *' } | Select-Object -Last 1) -replace '^written\s+', ''
     if ($jsonPath -and (Test-Path (Join-Path $root $jsonPath))) {
         $j = Get-Content (Join-Path $root $jsonPath) -Raw | ConvertFrom-Json
         $row.benchFile = $jsonPath
-        foreach ($k in $j.suites.PSObject.Properties.Name) {
-            $row["decodeTps_$k"] = $j.suites.$k.decodeTps.median
-            $row["prefillTps_$k"] = $j.suites.$k.prefillTps.median
-            $row["ttftMs_$k"] = $j.suites.$k.ttftMs.median
+        if ($EditContext) {
+            # bench_edit writes a flat result instead of per-suite stats
+            $row["decodeTps_edit"] = $j.decodeTps
+            $row["acceptRate_edit"] = $j.acceptRate
+            $row["genTokens_edit"] = $j.runs[0].genTokens
+            $row["prefillTps_edit"] = $j.runs[0].prefillTps
+        } else {
+            foreach ($k in $j.suites.PSObject.Properties.Name) {
+                $row["decodeTps_$k"] = $j.suites.$k.decodeTps.median
+                $row["prefillTps_$k"] = $j.suites.$k.prefillTps.median
+                $row["ttftMs_$k"] = $j.suites.$k.ttftMs.median
+            }
         }
     }
 } finally {

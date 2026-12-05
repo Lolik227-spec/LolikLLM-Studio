@@ -1,5 +1,9 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Threading;
 using LolikStudio.Infrastructure;
@@ -7,6 +11,42 @@ using LolikStudio.Models;
 using LolikStudio.Services;
 
 namespace LolikStudio.ViewModels;
+
+/// <summary>Static row for the OpenAI model-id table.</summary>
+public sealed class ApiModelIdRow
+{
+    public ApiModelIdRow(string id, string description, string recommendedUse, bool experimental = false)
+    {
+        Id = id;
+        Description = description;
+        RecommendedUse = recommendedUse;
+        Experimental = experimental;
+    }
+
+    public string Id { get; }
+    public string Description { get; }
+    public string RecommendedUse { get; }
+    public bool Experimental { get; }
+}
+
+/// <summary>Static row for the endpoint table.</summary>
+public sealed class ApiEndpointRow
+{
+    public ApiEndpointRow(string method, string path, string description, string? openUrl)
+    {
+        Method = method;
+        Path = path;
+        Description = description;
+        OpenUrl = openUrl;
+    }
+
+    public string Method { get; }
+    public string Path { get; }
+    public string Description { get; }
+    public string? OpenUrl { get; }
+    public bool CanOpen => !string.IsNullOrWhiteSpace(OpenUrl);
+    public bool IsPost => string.Equals(Method, "POST", StringComparison.OrdinalIgnoreCase);
+}
 
 public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposable, ILocalizablePage
 {
@@ -27,6 +67,11 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
     private string _uptimeText = "n/a";
     private int _selectedSnippet;
     private bool _isActive;
+    private bool _isTesting;
+    private string _testerPrompt = "Reply with the single word OK.";
+    private string? _testResult;
+    private string? _testDetail;
+    private bool _testOk;
 
     public LocalApiViewModel(AppContext ctx)
     {
@@ -43,15 +88,68 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
         {
             if (p is string s && int.TryParse(s, out var i)) SelectedSnippet = i;
         });
+        OpenUrlCommand = new RelayCommand(p => OpenUrl(p as string));
+        TestCommand = new AsyncRelayCommand(TestAsync, () => !IsTesting);
+
+        ModelIds = new List<ApiModelIdRow>
+        {
+            new("smart-35b", "35B-A3B MoE, 64K context, expert offload", "Best answer quality"),
+            new("turbo-9b", "9B + DFlash draft, 8K context", "Lowest latency"),
+            new("turbo-9b-balanced", "9B + DFlash draft, 32K context", "Daily coding default"),
+            new("turbo-9b-long", "9B, 64K context, draft disabled", "Long documents"),
+            new("turbo-9b-xxl", "9B, 128K launch context, Q4 KV cache", "Long-context experiments", experimental: true),
+        };
+
+        Endpoints = new List<ApiEndpointRow>
+        {
+            new("GET", "/v1/models", "List available model ids", OpenAiBaseUrl + "/models"),
+            new("POST", "/v1/chat/completions", "OpenAI-compatible chat, streaming SSE", null),
+            new("GET", "/api/health", "Backend health, queue and uptime", _api.BaseUrl + "/api/health"),
+            new("GET", "/", "Service descriptor and ports", _api.BaseUrl + "/"),
+        };
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         _timer.Tick += async (_, _) => await LoadStatusAsync();
+
+        _api.OnlineChanged += OnApiOnlineChanged;
+    }
+
+    private void OnApiOnlineChanged(object? sender, bool online)
+    {
+        var app = Application.Current;
+        if (app?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
+        {
+            dispatcher.BeginInvoke(NotifyServerState);
+            return;
+        }
+        NotifyServerState();
     }
 
     // ---------------- state ----------------
 
-    public bool IsRunning { get => _isRunning; private set { if (Set(ref _isRunning, value)) { OnPropertyChanged(nameof(StatusText)); RaiseCommands(); } } }
-    public bool IsBusy { get => _isBusy; private set { if (Set(ref _isBusy, value)) { OnPropertyChanged(nameof(StatusText)); RaiseCommands(); } } }
+    public bool IsRunning
+    {
+        get => _isRunning;
+        private set
+        {
+            if (!Set(ref _isRunning, value)) return;
+            OnPropertyChanged(nameof(StatusText));
+            NotifyServerState();
+            RaiseCommands();
+        }
+    }
+
+    public bool IsBusy
+    {
+        get => _isBusy;
+        private set
+        {
+            if (!Set(ref _isBusy, value)) return;
+            OnPropertyChanged(nameof(StatusText));
+            RaiseCommands();
+        }
+    }
+
     public int Port
     {
         get => _port;
@@ -64,69 +162,91 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
             OnPropertyChanged(nameof(SnippetText));
         }
     }
+
     public bool Lan { get => _lan; set { if (Set(ref _lan, value)) OnPropertyChanged(nameof(LanWarning)); } }
     public bool RequireKey
     {
         get => _requireKey;
         set { if (Set(ref _requireKey, value)) OnPropertyChanged(nameof(AuthText)); }
     }
+
     public string? MaskedKey { get => _maskedKey; private set { if (Set(ref _maskedKey, value)) OnPropertyChanged(nameof(KeyDisplay)); } }
     public string KeyDisplay => string.IsNullOrWhiteSpace(_maskedKey) ? L.T("key_not_generated") : _maskedKey!;
     public bool HasFullKey => !string.IsNullOrWhiteSpace(_fullKey);
     public string FullKeyDisplay => _fullKey ?? "";
     public string? Status { get => _status; private set => Set(ref _status, value); }
+
     public int ActiveRequests
     {
         get => _activeRequests;
         private set { if (Set(ref _activeRequests, value)) OnPropertyChanged(nameof(RequestsText)); }
     }
+
     public int WaitingRequests
     {
         get => _waitingRequests;
         private set { if (Set(ref _waitingRequests, value)) OnPropertyChanged(nameof(RequestsText)); }
     }
+
     public string UptimeText { get => _uptimeText; private set => Set(ref _uptimeText, value); }
     public bool IsActive { get => _isActive; private set => Set(ref _isActive, value); }
 
+    public bool BackendOnline => _api.IsOnline;
+    public bool IsServerOnline => _api.IsOnline && IsRunning;
+    public string ServerPillText => !_api.IsOnline
+        ? L.T("status_offline")
+        : IsRunning ? L.T("status_online") : L.T("server_stopped");
+    public string ServerPillCaption => _api.IsOnline ? "control API " + _api.BaseUrl : L.T("backend_offline_hint");
+
     public string BaseUrl => _baseUrl ?? $"http://127.0.0.1:{Port}/v1";
     public string UiBaseUrl => $"http://127.0.0.1:{Port}";
+    public string OpenAiBaseUrl => _api.BaseUrl + "/v1";
     public string LanWarning => Lan ? L.T("lan_warning") : "";
     public string StatusText => IsBusy ? L.T("working") : IsRunning ? L.T("server_running") : L.T("server_stopped");
     public string RequestsText => L.F("requests_active", ActiveRequests, WaitingRequests);
     public string AuthText => RequireKey ? L.T("auth_on") : L.T("auth_off");
 
+    public IReadOnlyList<ApiModelIdRow> ModelIds { get; }
+    public IReadOnlyList<ApiEndpointRow> Endpoints { get; }
+
+    public string SecurityNote =>
+        "Loopback only by default. LAN exposure is off; when enabled it is gated by the API key. " +
+        "No prompt or telemetry leaves this machine.";
+
+    // ---------------- snippets ----------------
+
     public string SnippetText => SelectedSnippet switch
     {
         1 => PythonSnippet,
-        2 => CurlSnippet,
-        _ => OpenCodeSnippet
+        2 => TypeScriptSnippet,
+        _ => CurlSnippet
     };
 
     public string SnippetLanguage => SelectedSnippet switch
     {
         1 => "python",
-        2 => "bash",
-        _ => "json"
+        2 => "typescript",
+        _ => "bash"
     };
 
     private string KeyForSnippet => !string.IsNullOrWhiteSpace(_fullKey) ? _fullKey! : "sk-lolik-…";
 
-    private string OpenCodeSnippet => $$"""
-    {
-      "$schema": "https://opencode.ai/config.json",
-      "provider": {
-        "lolik": {
-          "npm": "@ai-sdk/openai-compatible",
-          "name": "Lolik Local",
-          "options": {
-            "baseURL": "{{UiBaseUrl}}/v1",
-            "apiKey": "{{KeyForSnippet}}"
-          },
-          "models": {
-            "local-model": { "name": "Lolik local model" }
-          }
-        }
-      }
+    private string TypeScriptSnippet => $$"""
+    import OpenAI from "openai";
+
+    const client = new OpenAI({
+      baseURL: "{{OpenAiBaseUrl}}",
+      apiKey: "{{KeyForSnippet}}",
+    });
+
+    const stream = await client.chat.completions.create({
+      model: "turbo-9b-balanced",
+      messages: [{ role: "user", content: "Hello!" }],
+      stream: true,
+    });
+
+    for await (const chunk of stream) {
+      process.stdout.write(chunk.choices[0]?.delta?.content ?? "");
     }
     """;
 
@@ -134,12 +254,12 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
     from openai import OpenAI
 
     client = OpenAI(
-        base_url="{{UiBaseUrl}}/v1",
+        base_url="{{OpenAiBaseUrl}}",
         api_key="{{KeyForSnippet}}",
     )
 
     stream = client.chat.completions.create(
-        model="local-model",
+        model="turbo-9b-balanced",
         messages=[{"role": "user", "content": "Hello!"}],
         stream=True,
     )
@@ -150,10 +270,10 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
     """;
 
     private string CurlSnippet => $$"""
-    curl {{UiBaseUrl}}/v1/chat/completions ^
+    curl {{OpenAiBaseUrl}}/chat/completions ^
       -H "Content-Type: application/json" ^
       -H "Authorization: Bearer {{KeyForSnippet}}" ^
-      -d "{\"model\":\"local-model\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello!\"}],\"stream\":true}"
+      -d "{\"model\":\"turbo-9b-balanced\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello!\"}],\"stream\":true}"
     """;
 
     public void RefreshLocalization()
@@ -164,9 +284,11 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
         OnPropertyChanged(nameof(AuthText));
         OnPropertyChanged(nameof(LanWarning));
         OnPropertyChanged(nameof(SnippetText));
-        OnPropertyChanged(nameof(IsOpenCodeSelected));
-        OnPropertyChanged(nameof(IsPythonSelected));
+        OnPropertyChanged(nameof(SnippetLanguage));
         OnPropertyChanged(nameof(IsCurlSelected));
+        OnPropertyChanged(nameof(IsPythonSelected));
+        OnPropertyChanged(nameof(IsTypeScriptSelected));
+        NotifyServerState();
     }
 
     public int SelectedSnippet
@@ -178,18 +300,99 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
             {
                 OnPropertyChanged(nameof(SnippetText));
                 OnPropertyChanged(nameof(SnippetLanguage));
-                OnPropertyChanged(nameof(IsOpenCodeSelected));
-                OnPropertyChanged(nameof(IsPythonSelected));
                 OnPropertyChanged(nameof(IsCurlSelected));
+                OnPropertyChanged(nameof(IsPythonSelected));
+                OnPropertyChanged(nameof(IsTypeScriptSelected));
             }
             // Re-assert the tab check state after a click on the already active tab.
             OnPropertyChanged(nameof(SelectedSnippet));
         }
     }
 
-    public bool IsOpenCodeSelected => SelectedSnippet == 0;
+    public bool IsCurlSelected => SelectedSnippet == 0;
     public bool IsPythonSelected => SelectedSnippet == 1;
-    public bool IsCurlSelected => SelectedSnippet == 2;
+    public bool IsTypeScriptSelected => SelectedSnippet == 2;
+
+    // ---------------- connection tester ----------------
+
+    public string TesterPrompt { get => _testerPrompt; set => Set(ref _testerPrompt, value); }
+    public bool IsTesting
+    {
+        get => _isTesting;
+        private set
+        {
+            if (!Set(ref _isTesting, value)) return;
+            OnPropertyChanged(nameof(TestButtonText));
+            (TestCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
+        }
+    }
+
+    public string? TestResult { get => _testResult; private set { if (Set(ref _testResult, value)) OnPropertyChanged(nameof(HasTestResult)); } }
+    public bool HasTestResult => !string.IsNullOrWhiteSpace(_testResult);
+    public string? TestDetail { get => _testDetail; private set => Set(ref _testDetail, value); }
+    public bool TestOk { get => _testOk; private set => Set(ref _testOk, value); }
+    public string TestButtonText => IsTesting ? L.T("testing") : "Send test request";
+
+    private async Task TestAsync()
+    {
+        if (IsTesting) return;
+        IsTesting = true;
+        TestResult = null;
+        TestDetail = null;
+        TestOk = false;
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var models = await _api.GetAsync<V1ModelsResponse>("/v1/models");
+            var ids = models?.Data?.Select(m => m.Id).Where(id => !string.IsNullOrWhiteSpace(id)).ToList() ?? new List<string?>();
+            if (!_api.IsOnline || models == null)
+            {
+                sw.Stop();
+                TestResult = $"{L.T("status_offline")} · {sw.ElapsedMilliseconds} ms";
+                TestDetail = "The backend did not answer on " + _api.BaseUrl;
+                return;
+            }
+
+            var modelId = ids.FirstOrDefault(id => string.Equals(id, "turbo-9b-balanced", StringComparison.OrdinalIgnoreCase))
+                          ?? ids.FirstOrDefault();
+
+            if (!string.IsNullOrWhiteSpace(modelId) && !string.IsNullOrWhiteSpace(TesterPrompt))
+            {
+                await _api.PostAsync<JsonElement>("/v1/chat/completions", new
+                {
+                    model = modelId,
+                    messages = new[] { new { role = "user", content = TesterPrompt } },
+                    max_tokens = 16,
+                    stream = false,
+                });
+            }
+
+            sw.Stop();
+            TestOk = true;
+            TestResult = $"200 OK · {sw.ElapsedMilliseconds} ms · {ids.Count} models";
+            TestDetail = string.IsNullOrWhiteSpace(modelId)
+                ? "No model id was advertised."
+                : $"answered by {modelId} · {OpenAiBaseUrl}";
+        }
+        catch (ControlApiException ex)
+        {
+            sw.Stop();
+            var code = ex.Status is { } status ? ((int)status).ToString(CultureInfo.InvariantCulture) : "error";
+            TestResult = $"{code} · {sw.ElapsedMilliseconds} ms";
+            TestDetail = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            TestResult = $"error · {sw.ElapsedMilliseconds} ms";
+            TestDetail = ex.Message;
+        }
+        finally
+        {
+            IsTesting = false;
+            OnPropertyChanged(nameof(TestButtonText));
+        }
+    }
 
     // ---------------- commands ----------------
 
@@ -199,12 +402,24 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
     public System.Windows.Input.ICommand RefreshCommand { get; }
     public System.Windows.Input.ICommand CopyCommand { get; }
     public System.Windows.Input.ICommand SelectSnippetCommand { get; }
+    public System.Windows.Input.ICommand OpenUrlCommand { get; }
+    public System.Windows.Input.ICommand TestCommand { get; }
 
     private void RaiseCommands()
     {
         (StartCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
         (StopCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
         (RotateKeyCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
+    }
+
+    private void NotifyServerState()
+    {
+        OnPropertyChanged(nameof(BackendOnline));
+        OnPropertyChanged(nameof(IsServerOnline));
+        OnPropertyChanged(nameof(ServerPillText));
+        OnPropertyChanged(nameof(ServerPillCaption));
+        OnPropertyChanged(nameof(OpenAiBaseUrl));
+        OnPropertyChanged(nameof(SnippetText));
     }
 
     // ---------------- lifecycle ----------------
@@ -222,7 +437,11 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
         _timer.Stop();
     }
 
-    public void Dispose() => _timer.Stop();
+    public void Dispose()
+    {
+        _timer.Stop();
+        _api.OnlineChanged -= OnApiOnlineChanged;
+    }
 
     private async Task RefreshAsync()
     {
@@ -236,6 +455,7 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
         }
         OnPropertyChanged(nameof(BaseUrl));
         OnPropertyChanged(nameof(UiBaseUrl));
+        NotifyServerState();
     }
 
     private async Task LoadStatusAsync()
@@ -266,6 +486,7 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
         }
         if (health?.UptimeSec is double seconds)
             UptimeText = TimeSpan.FromSeconds(seconds).ToString(@"hh\:mm\:ss");
+        NotifyServerState();
     }
 
     private async Task LoadKeyAsync()
@@ -278,7 +499,7 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
         // the server reuses the existing key instead of silently rotating it.
         if (string.IsNullOrWhiteSpace(_fullKey))
         {
-            _fullKey = ReadStoredKey();
+            _fullKey = await ReadStoredKeyAsync();
             if (!string.IsNullOrWhiteSpace(_fullKey))
             {
                 ControlApi.SetApiKey(_fullKey);
@@ -289,7 +510,7 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
         }
     }
 
-    private static string? ReadStoredKey()
+    private static async Task<string?> ReadStoredKeyAsync()
     {
         try
         {
@@ -297,7 +518,7 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "LolikLLM", "apikey.txt");
             if (!File.Exists(path)) return null;
-            var key = File.ReadAllText(path).Trim();
+            var key = (await File.ReadAllTextAsync(path)).Trim();
             return key.Length == 0 ? null : key;
         }
         catch
@@ -316,7 +537,7 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
             string apiKey = "";
             if (RequireKey)
             {
-                if (string.IsNullOrWhiteSpace(_fullKey)) _fullKey = ReadStoredKey();
+                if (string.IsNullOrWhiteSpace(_fullKey)) _fullKey = await ReadStoredKeyAsync();
                 if (string.IsNullOrWhiteSpace(_fullKey))
                 {
                     var generated = await _api.PostAsync<ApiKeyResponse>("/api/apikey/rotate");
@@ -402,4 +623,30 @@ public sealed class LocalApiViewModel : ObservableObject, IActivatable, IDisposa
         }
         catch (Exception ex) { Status = ex.Message; }
     }
+
+    private void OpenUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Status = ex.Message;
+            Log.Warn("Open URL failed: " + ex.Message);
+        }
+    }
+}
+
+// ---------------- data contracts for the connection tester ----------------
+
+internal sealed class V1ModelsResponse
+{
+    [JsonPropertyName("data")] public List<V1ModelDto>? Data { get; set; }
+}
+
+internal sealed class V1ModelDto
+{
+    [JsonPropertyName("id")] public string? Id { get; set; }
 }

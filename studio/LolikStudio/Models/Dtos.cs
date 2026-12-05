@@ -301,6 +301,178 @@ public sealed class BenchExportRequest
     [JsonPropertyName("path")] public string Path { get; set; } = "";
 }
 
+// ---------------- Main modes (Turbo / Smart) ----------------
+
+public sealed class ModesResponse
+{
+    [JsonPropertyName("activeMode")] public string? ActiveMode { get; set; }
+    [JsonPropertyName("activeFamily")] public string? ActiveFamily { get; set; }
+    [JsonPropertyName("modes")] public List<ModeDto>? Modes { get; set; }
+    [JsonPropertyName("job")] public ModeJobDto? Job { get; set; }
+    [JsonPropertyName("vram")] public VramSnapshotDto? Vram { get; set; }
+    [JsonPropertyName("lastFit")] public LastFitDto? LastFit { get; set; }
+    [JsonPropertyName("defaultMode")] public string? DefaultMode { get; set; }
+    [JsonPropertyName("autoAdapt")] public bool? AutoAdapt { get; set; }
+    [JsonPropertyName("vramPressure")] public bool? VramPressure { get; set; }
+    [JsonPropertyName("vramWarning")] public string? VramWarning { get; set; }
+    /// <summary>Supervisor-verified: speculation actually initialized in the running engine.</summary>
+    [JsonPropertyName("draftActive")] public bool? DraftActive { get; set; }
+}
+
+public sealed class ModeDto
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("family")] public string? Family { get; set; }
+    [JsonPropertyName("title")] public string? Title { get; set; }
+    [JsonPropertyName("modelId")] public string? ModelId { get; set; }
+    [JsonPropertyName("apiModelId")] public string? ApiModelId { get; set; }
+    [JsonPropertyName("profileId")] public string? ProfileId { get; set; }
+    [JsonPropertyName("loaded")] public bool Loaded { get; set; }
+    [JsonPropertyName("active")] public bool Active { get; set; }
+    [JsonPropertyName("enabled")] public bool Enabled { get; set; }
+    [JsonPropertyName("available")] public bool Available { get; set; }
+    [JsonPropertyName("experimental")] public bool Experimental { get; set; }
+    [JsonPropertyName("modelExists")] public bool ModelExists { get; set; }
+    [JsonPropertyName("contextSize")] public int? ContextSize { get; set; }
+    [JsonPropertyName("maxContextSize")] public int? MaxContextSize { get; set; }
+    [JsonPropertyName("suggestedContext")] public int? SuggestedContext { get; set; }
+    [JsonPropertyName("kvCacheType")] public string? KvCacheType { get; set; }
+    [JsonPropertyName("draftEnabled")] public bool DraftEnabled { get; set; }
+    [JsonPropertyName("draftRequested")] public bool DraftRequested { get; set; }
+    [JsonPropertyName("draftActive")] public bool? DraftActive { get; set; }
+    [JsonPropertyName("draftReason")] public string? DraftReason { get; set; }
+    [JsonPropertyName("draftFallback")] public bool DraftFallback { get; set; }
+    [JsonPropertyName("isDefault")] public bool IsDefault { get; set; }
+    [JsonPropertyName("measured")] public MeasuredDto? Measured { get; set; }
+    [JsonPropertyName("fit")] public ModeFitDto? Fit { get; set; }
+    [JsonPropertyName("launchFit")] public ModeFitDto? LaunchFit { get; set; }
+    [JsonPropertyName("warning")] public string? Warning { get; set; }
+}
+
+public sealed class ModeFitDto
+{
+    [JsonPropertyName("fits")] public bool? Fits { get; set; }
+    [JsonPropertyName("freeMb")] public long? FreeMb { get; set; }
+    [JsonPropertyName("requiredMb")] public double? RequiredMb { get; set; }
+    [JsonPropertyName("draftEnabled")] public bool DraftEnabled { get; set; }
+    [JsonPropertyName("effectiveContext")] public int? EffectiveContext { get; set; }
+    [JsonPropertyName("reason")] public string? Reason { get; set; }
+    [JsonPropertyName("suggestedContext")] public int? SuggestedContext { get; set; }
+    [JsonPropertyName("contextReduced")] public bool ContextReduced { get; set; }
+    [JsonPropertyName("message")] public string? Message { get; set; }
+    [JsonPropertyName("freeAfterMb")] public long? FreeAfterMb { get; set; }
+    [JsonPropertyName("tight")] public bool Tight { get; set; }
+}
+
+public sealed class ModeJobDto
+{
+    [JsonPropertyName("jobId")] public string? JobId { get; set; }
+    [JsonPropertyName("modeId")] public string? ModeId { get; set; }
+    [JsonPropertyName("phase")] public string? Phase { get; set; }
+    [JsonPropertyName("percent")] public int? Percent { get; set; }
+    [JsonPropertyName("message")] public string? Message { get; set; }
+    [JsonPropertyName("error")] public string? Error { get; set; }
+    [JsonPropertyName("success")] public bool? Success { get; set; }
+    [JsonPropertyName("running")] public bool Running { get; set; }
+    [JsonPropertyName("previousModeId")] public string? PreviousModeId { get; set; }
+    [JsonPropertyName("restoredPrevious")] public bool RestoredPrevious { get; set; }
+    [JsonPropertyName("startedAt")] public DateTime? StartedAt { get; set; }
+    [JsonPropertyName("finishedAt")] public DateTime? FinishedAt { get; set; }
+    [JsonPropertyName("warning")] public string? Warning { get; set; }
+}
+
+public sealed class ModeActivationStartDto
+{
+    [JsonPropertyName("jobId")] public string? JobId { get; set; }
+    [JsonPropertyName("modeId")] public string? ModeId { get; set; }
+    [JsonPropertyName("phase")] public string? Phase { get; set; }
+    [JsonPropertyName("statusUrl")] public string? StatusUrl { get; set; }
+    [JsonPropertyName("fit")] public ModeFitDto? Fit { get; set; }
+}
+
+public sealed class VramSnapshotDto
+{
+    [JsonPropertyName("available")] public bool? Available { get; set; }
+    [JsonPropertyName("totalMb")] public long? TotalMb { get; set; }
+    [JsonPropertyName("usedMb")] public long? UsedMb { get; set; }
+    [JsonPropertyName("freeMb")] public long? FreeMb { get; set; }
+}
+
+public sealed class LastFitDto
+{
+    [JsonPropertyName("modeId")] public string? ModeId { get; set; }
+    [JsonPropertyName("fit")] public ModeFitDto? Fit { get; set; }
+    [JsonPropertyName("at")] public DateTime? At { get; set; }
+}
+
+// ---------------- Runtime strip ----------------
+
+/// <summary>
+/// Live counters for the chat performance strip. The server contract is
+/// <c>GET /api/runtime</c> (top-level mode/VRAM state plus the last <c>last</c> sample); the
+/// legacy/alias members keep older builds and <c>/api/metrics</c> working.
+/// </summary>
+public sealed class RuntimeStatsDto
+{
+    // Current /api/runtime contract.
+    [JsonPropertyName("activeMode")] public string? ActiveMode { get; set; }
+    [JsonPropertyName("pipeline")] public string? Pipeline { get; set; }
+    [JsonPropertyName("last")] public RuntimeSampleDto? Last { get; set; }
+    [JsonPropertyName("history")] public List<RuntimeSampleDto>? History { get; set; }
+    [JsonPropertyName("stale")] public bool? Stale { get; set; }
+    [JsonPropertyName("promptPerSecond")] public double? PromptPerSecond { get; set; }
+    [JsonPropertyName("predictedPerSecond")] public double? PredictedPerSecond { get; set; }
+    [JsonPropertyName("cacheN")] public long? CacheN { get; set; }
+    [JsonPropertyName("promptN")] public long? PromptN { get; set; }
+    [JsonPropertyName("reusedTokens")] public long? ReusedTokens { get; set; }
+    [JsonPropertyName("contextTokens")] public long? ContextTokens { get; set; }
+    [JsonPropertyName("contextSize")] public long? ContextSize { get; set; }
+    [JsonPropertyName("freeVramMb")] public long? FreeVramMb { get; set; }
+    [JsonPropertyName("vramPressure")] public bool? VramPressure { get; set; }
+    [JsonPropertyName("vramWarning")] public string? VramWarning { get; set; }
+    [JsonPropertyName("autoAdapt")] public bool? AutoAdapt { get; set; }
+
+    /// <summary>Verified by the backend supervisor, not inferred from the requested mode.</summary>
+    [JsonPropertyName("draftActive")] public bool? DraftActive { get; set; }
+    [JsonPropertyName("draftReason")] public string? DraftReason { get; set; }
+    [JsonPropertyName("draftWarning")] public string? DraftWarning { get; set; }
+    [JsonPropertyName("updatedAt")] public DateTime? UpdatedAt { get; set; }
+
+    // Aliases from /api/metrics and earlier drafts of the runtime endpoint.
+    [JsonPropertyName("live")] public bool? Live { get; set; }
+    [JsonPropertyName("decodeTps")] public double? DecodeTps { get; set; }
+    [JsonPropertyName("prefillTps")] public double? PrefillTps { get; set; }
+    [JsonPropertyName("ttftMs")] public double? TtftMs { get; set; }
+    [JsonPropertyName("vramUsedMb")] public double? VramUsedMb { get; set; }
+    [JsonPropertyName("vramTotalMb")] public double? VramTotalMb { get; set; }
+    [JsonPropertyName("vramFreeMb")] public double? VramFreeMb { get; set; }
+    [JsonPropertyName("contextUsed")] public int? ContextUsed { get; set; }
+    [JsonPropertyName("cachedTokens")] public int? CachedTokens { get; set; }
+    [JsonPropertyName("promptTokens")] public int? PromptTokens { get; set; }
+    [JsonPropertyName("generatedTokens")] public int? GeneratedTokens { get; set; }
+    [JsonPropertyName("modelId")] public string? ModelId { get; set; }
+    [JsonPropertyName("running")] public bool? Running { get; set; }
+    [JsonPropertyName("ts")] public DateTime? Ts { get; set; }
+}
+
+public sealed class RuntimeSampleDto
+{
+    [JsonPropertyName("promptPerSecond")] public double? PromptPerSecond { get; set; }
+    [JsonPropertyName("predictedPerSecond")] public double? PredictedPerSecond { get; set; }
+    [JsonPropertyName("cacheN")] public long? CacheN { get; set; }
+    [JsonPropertyName("promptN")] public long? PromptN { get; set; }
+    [JsonPropertyName("predictedN")] public long? PredictedN { get; set; }
+    [JsonPropertyName("usagePromptTokens")] public long? UsagePromptTokens { get; set; }
+    [JsonPropertyName("completionTokens")] public long? CompletionTokens { get; set; }
+    [JsonPropertyName("cachedTokens")] public long? CachedTokens { get; set; }
+    [JsonPropertyName("reusedTokens")] public long? ReusedTokens { get; set; }
+    [JsonPropertyName("contextTokens")] public long? ContextTokens { get; set; }
+    [JsonPropertyName("ttftMs")] public double? TtftMs { get; set; }
+    [JsonPropertyName("pipeline")] public string? Pipeline { get; set; }
+    [JsonPropertyName("at")] public DateTime? At { get; set; }
+    [JsonPropertyName("stale")] public bool? Stale { get; set; }
+}
+
 // ---------------- SSE chat ----------------
 
 public sealed class ChatStreamChunk
@@ -315,4 +487,6 @@ public sealed class ChatStreamChunk
     public double? PromptPerSecond { get; set; }
     public double? PredictedMs { get; set; }
     public double? PromptMs { get; set; }
+    public double? DraftN { get; set; }
+    public double? DraftNAccepted { get; set; }
 }

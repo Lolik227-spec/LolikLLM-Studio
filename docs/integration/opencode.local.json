@@ -1,0 +1,114 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "lolik/turbo-9b-balanced",
+  "compaction": {
+    "auto": true,
+    "background": true,
+    "keep": {
+      "tokens": 15000
+    },
+    "buffer": "15%"
+  },
+  "providers": {
+    "lolik": {
+      "name": "LolikLLM (local)",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8090/v1",
+        "apiKey": "{env:LOLIK_API_KEY}",
+        "headerTimeout": 600000,
+        "chunkTimeout": 900000,
+        "compaction": {
+          "type": "summary"
+        }
+      },
+      "models": {
+        "smart-35b": {
+          "name": "Smart 35B (64k)",
+          "capabilities": {
+            "tools": true,
+            "input": ["text"],
+            "output": ["text"]
+          },
+          "body": {
+            "temperature": 0.7,
+            "top_p": 0.95
+          },
+          "limit": {
+            "context": 65536,
+            "input": 61440,
+            "output": 4096
+          }
+        },
+        "turbo-9b": {
+          "name": "Turbo 9B (8k, fast)",
+          "capabilities": {
+            "tools": true,
+            "input": ["text"],
+            "output": ["text"]
+          },
+          "body": {
+            "temperature": 0.6,
+            "top_p": 0.95
+          },
+          "limit": {
+            "context": 8192,
+            "input": 6144,
+            "output": 2048
+          }
+        },
+        "turbo-9b-balanced": {
+          "name": "Turbo 9B Balanced (32k)",
+          "capabilities": {
+            "tools": true,
+            "input": ["text"],
+            "output": ["text"]
+          },
+          "body": {
+            "temperature": 0.6,
+            "top_p": 0.95
+          },
+          "limit": {
+            "context": 32768,
+            "input": 28672,
+            "output": 4096
+          }
+        },
+        "turbo-9b-long": {
+          "name": "Turbo 9B Long (64k)",
+          "capabilities": {
+            "tools": true,
+            "input": ["text"],
+            "output": ["text"]
+          },
+          "body": {
+            "temperature": 0.6,
+            "top_p": 0.95
+          },
+          "limit": {
+            "context": 65536,
+            "input": 61440,
+            "output": 4096
+          }
+        },
+        "turbo-9b-xxl": {
+          "name": "Turbo 9B XXL (128k, experimental)",
+          "capabilities": {
+            "tools": true,
+            "input": ["text"],
+            "output": ["text"]
+          },
+          "body": {
+            "temperature": 0.6,
+            "top_p": 0.95
+          },
+          "limit": {
+            "context": 131072,
+            "input": 126976,
+            "output": 4096
+          }
+        }
+      }
+    }
+  }
+}

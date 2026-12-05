@@ -4,11 +4,12 @@
              xmlns:inf="clr-namespace:LolikStudio.Infrastructure"
              xmlns:vm="clr-namespace:LolikStudio.ViewModels"
              xmlns:views="clr-namespace:LolikStudio.Views"
+             Startup="OnDesignStartup"
              ShutdownMode="OnMainWindowClose">
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="Themes/Dark.xaml" />
+                <ResourceDictionary Source="Themes/Design.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
             <BooleanToVisibilityConverter x:Key="BoolToVis" />

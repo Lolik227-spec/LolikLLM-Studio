@@ -20,6 +20,49 @@ public sealed class AppSettings
     public string? ActiveModelId { get; set; }
     public double HealthTimeoutSec { get; set; } = 180;
     public double TrialRequestTimeoutSec { get; set; } = 180;
+
+    /// <summary>
+    /// Selected main model mode ("smart" or "turbo"). Nullable on purpose: an older settings
+    /// document (or an older GUI PUT) omits the field, and the store fills it with the default
+    /// instead of resetting a user's current selection.
+    /// </summary>
+    public string? ActiveMode { get; set; }
+
+    /// <summary>
+    /// Per-mode generation defaults. Nullable so a PUT from a 1.0 GUI that does not know about
+    /// modes leaves the existing values untouched.
+    /// </summary>
+    public Dictionary<string, ModeGenerationSettings>? ModeGeneration { get; set; }
+
+    /// <summary>
+    /// Explicit enable/disable overrides for experimental mode variants. A missing entry means
+    /// "enabled only if the mode is not experimental". Nullable for 1.0 settings documents.
+    /// </summary>
+    public Dictionary<string, bool>? ModeEnabled { get; set; }
+
+    /// <summary>
+    /// Adaptive runtime policy. Nullable so a settings PUT from a GUI that predates the feature
+    /// keeps the current value instead of resetting it to <c>false</c>.
+    /// </summary>
+    public RuntimeSettings? Runtime { get; set; }
+}
+
+public sealed class RuntimeSettings
+{
+    /// <summary>
+    /// Opt-in (default false): when a draft-enabled mode does not fit, retry once with the draft
+    /// model disabled. Context is never reduced automatically; if the mode still does not fit the
+    /// activation fails with <c>needs_user_choice</c> and the suggested context.
+    /// </summary>
+    public bool AutoAdapt { get; set; }
+}
+
+public sealed class ModeGenerationSettings
+{
+    public double Temperature { get; set; } = 0.7;
+    public double TopP { get; set; } = 0.95;
+    public int MaxTokens { get; set; } = 4096;
+    public string? SystemPrompt { get; set; }
 }
 
 public sealed class PrivacySettings
@@ -48,11 +91,22 @@ public sealed class ProfileArgs
     public string? CacheTypeV { get; set; }
     public string? FlashAttn { get; set; }
     public bool? Mmap { get; set; }
+    /// <summary>Thread spin time in µs for llama.cpp's `--poll`. 0 removes the futex wake-up tax on Windows.</summary>
+    public int? Poll { get; set; }
+    /// <summary>Route MoE expert tensors through the CPU_REPACK Q4_Kx8 kernels instead of the generic path.</summary>
+    public bool? PreferRepack { get; set; }
     public string? SpecType { get; set; }
     public int? SpecNMax { get; set; }
     public string? SpecDraftModelPath { get; set; }
     public int? ExpertCacheMb { get; set; }
     public double? ExpertCacheCpuShare { get; set; }
+
+    /// <summary>
+    /// Minimum chunk size for llama-server's KV-shift prompt-cache reuse (<c>--cache-reuse</c>).
+    /// Optional: prefix reuse between requests works through the normal slot prompt cache, so this
+    /// is only an optimization knob and never a correctness requirement.
+    /// </summary>
+    public int? CacheReuse { get; set; }
 }
 
 public sealed class Measured
@@ -75,6 +129,21 @@ public sealed class Profile
     public string CreatedAt { get; set; } = DateTimeOffset.UtcNow.ToString("O");
     public string? UpdatedAt { get; set; }
     public bool AutoTuned { get; set; }
+
+    /// <summary>True while this profile is the shipped definition for a main mode. Any user edit clears it.</summary>
+    public bool Builtin { get; set; }
+
+    /// <summary>Monotonic revision of the shipped definition this builtin was created/tuned from.</summary>
+    public int BuiltinRevision { get; set; }
+
+    /// <summary>Mode key ("smart" or "turbo") for builtin profiles; null for custom profiles.</summary>
+    public string? ModeId { get; set; }
+
+    /// <summary>
+    /// Optional per-profile switch for the DFlash draft model. Null keeps the existing args,
+    /// false forces draft off, true enables the mode's configured draft file.
+    /// </summary>
+    public bool? DraftEnabled { get; set; }
 }
 
 public sealed class ModelInfo

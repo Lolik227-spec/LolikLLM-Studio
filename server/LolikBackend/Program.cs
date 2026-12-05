@@ -4,6 +4,7 @@ using LolikBackend.Api;
 using LolikBackend.AutoTune;
 using LolikBackend.Logging;
 using LolikBackend.Metrics;
+using LolikBackend.Modes;
 using LolikBackend.Proxy;
 using LolikBackend.Storage;
 using LolikBackend.Supervisor;
@@ -34,8 +35,10 @@ builder.Services.AddSingleton<ApiKeyStore>();
 builder.Services.AddSingleton<ProfileStore>();
 builder.Services.AddSingleton<ModelCatalog>();
 builder.Services.AddSingleton<GpuSampler>();
+builder.Services.AddSingleton<VramProbe>();
 builder.Services.AddSingleton<SystemInfoProvider>();
 builder.Services.AddSingleton<MetricsHub>();
+builder.Services.AddSingleton<RuntimeStats>();
 builder.Services.AddSingleton<LlamaSupervisor>();
 builder.Services.AddSingleton<MetricsCollector>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<MetricsCollector>());
@@ -46,12 +49,24 @@ builder.Services.AddSingleton<TrialHarness>();
 builder.Services.AddSingleton<AutoTuneEngine>();
 builder.Services.AddSingleton<BenchService>();
 builder.Services.AddSingleton<DownloadManager>();
+builder.Services.AddSingleton<ModeService>();
 
 var app = builder.Build();
 
 var logHub = app.Services.GetRequiredService<LogHub>();
 var settings = settingsStore.Snapshot();
 logHub.SetRedaction(settings.Privacy.RedactLogs);
+
+// Builtin main-mode profiles are part of the product: create/reconcile them before the
+// control API and public /v1 listener start serving. A failure here must not stop the app.
+try
+{
+    app.Services.GetRequiredService<ModeService>().EnsureBuiltinProfiles();
+}
+catch (Exception ex)
+{
+    logHub.Warn("backend", $"Builtin mode profile setup failed: {ex.Message}");
+}
 
 app.Use(async (ctx, next) =>
 {
@@ -104,7 +119,7 @@ app.MapGet("/", () =>
     return Results.Ok(new
     {
         service = "LolikBackend",
-        version = "1.0.0",
+        version = "1.0.1",
         testMode = runtime.TestMode,
         control = $"http://127.0.0.1:{controlPort}",
         publicApi = $"http://127.0.0.1:{current.PublicApiPort}/v1",
@@ -138,9 +153,11 @@ var supervisor = app.Services.GetRequiredService<LlamaSupervisor>();
 var publicHost = app.Services.GetRequiredService<PublicApiHost>();
 var autoTune = app.Services.GetRequiredService<AutoTuneEngine>();
 var downloads = app.Services.GetRequiredService<DownloadManager>();
+var modeService = app.Services.GetRequiredService<ModeService>();
 
 lifetime.ApplicationStopping.Register(() =>
 {
+    try { modeService.Cancel(); } catch { }
     try { autoTune.Cancel(); } catch { }
     try { publicHost.StopAsync().GetAwaiter().GetResult(); } catch { }
     try { supervisor.Shutdown(); } catch { }
@@ -155,3 +172,4 @@ AppDomain.CurrentDomain.ProcessExit += (_, _) =>
 logHub.Info("backend", $"LolikBackend started on http://127.0.0.1:{controlPort}.");
 
 app.Run();
+

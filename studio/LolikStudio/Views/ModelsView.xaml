@@ -8,321 +8,709 @@
              d:DataContext="{d:DesignInstance Type=vm:ModelsViewModel}"
              mc:Ignorable="d">
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel>
+    <UserControl.Resources>
+        <Style x:Key="TableAction" TargetType="Button" BasedOn="{StaticResource Button.Ghost}">
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="Padding" Value="10,3" />
+            <Setter Property="FontSize" Value="11" />
+        </Style>
+        <Style x:Key="TableActionSolid" TargetType="Button" BasedOn="{StaticResource Button.Secondary}">
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="Padding" Value="10,3" />
+            <Setter Property="FontSize" Value="11" />
+        </Style>
+        <Style x:Key="TableGlyph" TargetType="Button" BasedOn="{StaticResource Button.Icon}">
+            <Setter Property="Width" Value="27" />
+            <Setter Property="Height" Value="27" />
+            <Setter Property="MinHeight" Value="27" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style x:Key="CellValue" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+    </UserControl.Resources>
 
-            <!-- ============ Overview ============ -->
-            <Border Style="{StaticResource Card}" Margin="0,0,0,16">
-                <StackPanel>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- ============ Toolbar ============ -->
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Ellipse Width="7" Height="7" VerticalAlignment="Center">
+                    <Ellipse.Style>
+                        <Style TargetType="Ellipse">
+                            <Setter Property="Fill" Value="{DynamicResource Brush.Danger}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding BackendOnline}" Value="True">
+                                    <Setter Property="Fill" Value="{DynamicResource Brush.Accent}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Ellipse.Style>
+                </Ellipse>
+                <TextBlock Text="{Binding BackendStatusText}" FontSize="11" Margin="7,0,0,0"
+                           Foreground="{DynamicResource Brush.Text.Secondary}" />
+                <Border Width="1" Height="12" Margin="10,0" Background="{DynamicResource Brush.Border.Subtle}" />
+                <TextBlock Text="{Binding ModelRootText}" Style="{StaticResource Text.Caption}" FontFamily="{StaticResource Font.Mono}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="420" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button Content="{loc:Loc refresh_list}" Style="{StaticResource Button.Ghost}"
+                        Command="{Binding RefreshCommand}" Margin="0,0,6,0" />
+                <Button Content="{loc:Loc scan_models}" Style="{StaticResource Button.Ghost}"
+                        Command="{Binding ScanCommand}" Margin="0,0,6,0" />
+                <Button Content="{loc:Loc import_gguf}" Style="{StaticResource Button.Primary}"
+                        Command="{Binding ImportCommand}" Margin="0,0,6,0" />
+                <Button Content="{loc:Loc unload}" Style="{StaticResource Button.Danger}"
+                        Command="{Binding UnloadCommand}" />
+            </StackPanel>
+        </Grid>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+
+                <!-- ============ Offline / error state ============ -->
+                <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,0,0,12"
+                        Visibility="{Binding BackendOffline, Converter={StaticResource BoolToVis}}">
                     <Grid>
                         <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE783;" FontFamily="{StaticResource Font.Icon}" FontSize="14"
+                                   Foreground="{DynamicResource Brush.Warn}" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Margin="10,0,12,0">
+                            <TextBlock Text="{loc:Loc backend_offline}" FontSize="12" FontWeight="SemiBold" />
+                            <TextBlock Text="{loc:Loc backend_offline_hint}" Style="{StaticResource Text.Caption}" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <Button Grid.Column="2" Content="{loc:Loc retry}" Style="{StaticResource Button.Ghost}"
+                                Command="{Binding RefreshCommand}" VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
+
+                <!-- ============ Runtime strip ============ -->
+                <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,0,0,16">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.5*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
                         <StackPanel>
-                            <StackPanel Orientation="Horizontal">
-                                <Ellipse Style="{StaticResource StatusDot}"
-                                         Fill="{Binding BackendOnline, Converter={StaticResource BoolToBrush}}" />
-                                <TextBlock Text="{Binding BackendStatusText}" FontSize="11.5" Margin="7,0,0,0"
-                                           Foreground="{DynamicResource Brush.TextDim}" />
-                            </StackPanel>
-                            <TextBlock Text="{Binding LoadedModelName}" Style="{StaticResource Text.H2}" Margin="0,6,0,0"
-                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="ACTIVE MODE" Style="{StaticResource Text.Section}" />
                             <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                <TextBlock Text="{Binding LoadedContextText}" FontSize="11.5"
-                                           Foreground="{DynamicResource Brush.TextDim}" />
-                                <TextBlock Text="  ·  " FontSize="11.5" Foreground="{DynamicResource Brush.TextDim}" />
-                                <TextBlock Text="{Binding UptimeText, StringFormat='uptime {0}'}" FontSize="11.5"
-                                           Foreground="{DynamicResource Brush.TextDim}" />
+                                <TextBlock Text="{Binding ActiveModeTitle}" FontSize="14" FontWeight="SemiBold"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <Border Style="{StaticResource Pill}" Margin="8,0,0,0" Padding="7,1">
+                                    <TextBlock Text="{Binding ActiveModeContextText}" Style="{StaticResource PillText}" FontSize="10.5" />
+                                </Border>
                             </StackPanel>
+                            <TextBlock Text="{Binding ActiveModeMeta}" Style="{StaticResource Text.Caption}"
+                                       Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
-                            <Button Content="{loc:Loc refresh_list}" Style="{StaticResource GhostButton}"
-                                    Command="{Binding RefreshCommand}" Margin="0,0,6,0" />
-                            <Button Content="{loc:Loc scan_models}" Style="{StaticResource GhostButton}"
-                                    Command="{Binding ScanCommand}" Margin="0,0,6,0" />
-                            <Button Content="{loc:Loc import_gguf}" Style="{StaticResource AccentButton}"
-                                    Command="{Binding ImportCommand}" Margin="0,0,6,0" />
-                            <Button Content="{loc:Loc unload}" Style="{StaticResource DangerButton}"
-                                    Command="{Binding UnloadCommand}" />
-                        </StackPanel>
-                    </Grid>
 
-                    <Border Style="{StaticResource Divider}" Margin="0,14,0,12" />
-
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="1.3*" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel>
-                            <TextBlock Text="{loc:Loc cpu}" Style="{StaticResource Text.Section}" />
-                            <TextBlock Text="{Binding CpuText}" FontSize="12" Margin="0,3,10,0" TextWrapping="Wrap" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1">
-                            <TextBlock Text="{loc:Loc gpu}" Style="{StaticResource Text.Section}" />
-                            <TextBlock Text="{Binding GpuText}" FontSize="12" Margin="0,3,10,0" TextWrapping="Wrap" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2">
-                            <TextBlock Text="{loc:Loc ram}" Style="{StaticResource Text.Section}" />
-                            <TextBlock Text="{Binding RamText}" FontSize="12" Margin="0,3,10,0" TextWrapping="Wrap" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="3">
-                            <TextBlock Text="{loc:Loc disk_usage}" Style="{StaticResource Text.Section}" />
-                            <TextBlock Text="{Binding DiskText}" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </Grid>
-
-                    <TextBlock Text="{Binding Status}" FontSize="11.5" Margin="0,12,0,0"
-                               Foreground="{DynamicResource Brush.Warn}" TextWrapping="Wrap"
-                               Visibility="{Binding Status, Converter={StaticResource NullToVis}}" />
-                </StackPanel>
-            </Border>
-
-            <!-- ============ Local models ============ -->
-            <Grid Margin="2,0,2,10">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="{loc:Loc models}" Style="{StaticResource Text.H2}" />
-                    <Border Style="{StaticResource Pill}" Margin="10,0,0,0">
-                        <TextBlock Text="{Binding ModelCountText}" Style="{StaticResource PillText}" />
-                    </Border>
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal">
-                    <TextBlock Text="{loc:Loc disk_usage}" Style="{StaticResource Text.Caption}" Margin="0,0,6,0" />
-                    <TextBlock Text="{Binding ModelsDiskUsage}" Style="{StaticResource Text.Caption}"
-                               Foreground="{DynamicResource Brush.Text}" />
-                </StackPanel>
-            </Grid>
-
-            <ItemsControl ItemsSource="{Binding Models}" Margin="0,0,0,4">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <WrapPanel />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Border Style="{StaticResource Card}" Width="446" Margin="0,0,12,12" VerticalAlignment="Top">
+                        <Border Grid.Column="1" BorderBrush="{DynamicResource Brush.Border.Subtle}"
+                                BorderThickness="1,0,0,0" Padding="18,0,0,0">
                             <StackPanel>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold"
-                                                   TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding Source}" FontSize="10.5" Margin="0,2,0,0"
-                                                   Foreground="{DynamicResource Brush.TextDim}" TextTrimming="CharacterEllipsis" />
-                                    </StackPanel>
-                                    <Border Grid.Column="1" Style="{StaticResource Pill}" Margin="8,0,0,0"
-                                            Visibility="{Binding IsLoaded, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock Text="{loc:Loc loaded}" Style="{StaticResource PillText}" />
-                                    </Border>
-                                </Grid>
-
-                                <WrapPanel Margin="0,9,0,3">
-                                    <Border Style="{StaticResource Chip}">
-                                        <TextBlock Text="{Binding Quant}" Style="{StaticResource ChipText}" />
-                                    </Border>
-                                    <Border Style="{StaticResource Chip}">
-                                        <TextBlock Text="{Binding Arch}" Style="{StaticResource ChipText}" />
-                                    </Border>
-                                    <Border Style="{StaticResource Chip}">
-                                        <TextBlock Text="{Binding ContextText, StringFormat='ctx {0}'}" Style="{StaticResource ChipText}" />
-                                    </Border>
-                                    <Border Style="{StaticResource Chip}">
-                                        <TextBlock Text="{Binding License}" Style="{StaticResource ChipText}" />
-                                    </Border>
-                                    <Border Style="{StaticResource Chip}"
-                                            Visibility="{Binding Dto.Multimodal, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock Text="{loc:Loc multimodal}" Style="{StaticResource ChipText}"
-                                                   Foreground="{DynamicResource Brush.Accent}" />
-                                    </Border>
-                                </WrapPanel>
-
-                                <TextBlock Text="{Binding PathText}" FontFamily="{StaticResource Font.Mono}" FontSize="10.5"
-                                           Foreground="{DynamicResource Brush.TextDim}" TextTrimming="CharacterEllipsis"
-                                           Margin="0,0,0,9" />
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock Text="{loc:Loc model_size}" Style="{StaticResource Text.Label}" Margin="0" />
-                                        <TextBlock Text="{Binding SizeText}" FontSize="12.5" FontWeight="SemiBold" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1">
-                                        <TextBlock Text="{loc:Loc vram_estimate}" Style="{StaticResource Text.Label}" Margin="0" />
-                                        <TextBlock Text="{Binding VramEstimateText}" FontSize="12.5" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2">
-                                        <TextBlock Text="{loc:Loc ram_estimate}" Style="{StaticResource Text.Label}" Margin="0" />
-                                        <TextBlock Text="{Binding RamEstimateText}" FontSize="12.5" />
-                                    </StackPanel>
-                                </Grid>
-
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding IntegrityText}" Style="{StaticResource Text.Caption}"
-                                                   ToolTip="SHA-256" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding DownloadedText}" Style="{StaticResource Text.Caption}"
-                                                   Margin="0,1,0,0" />
-                                        <TextBlock Text="{Binding ActiveMessage}" FontSize="10.5"
-                                                   Foreground="{DynamicResource Brush.Warn}" TextWrapping="Wrap"
-                                                   Visibility="{Binding ActiveMessage, Converter={StaticResource NullToVis}}" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                        <Button Content="{loc:Loc unload}" Style="{StaticResource GhostButton}"
-                                                Command="{Binding DataContext.UnloadCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                Visibility="{Binding IsLoaded, Converter={StaticResource BoolToVis}}"
-                                                Margin="0,0,6,0" />
-                                        <Button Content="{loc:Loc load}" Style="{StaticResource AccentButton}"
-                                                Command="{Binding DataContext.LoadCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                CommandParameter="{Binding}"
-                                                IsEnabled="{Binding Downloaded}" />
-                                    </StackPanel>
-                                </Grid>
+                                <TextBlock Text="DECODE" Style="{StaticResource Text.Section}" />
+                                <TextBlock Text="{Binding DecodeValueText}" FontFamily="{StaticResource Font.Mono}" FontSize="16"
+                                           Foreground="{DynamicResource Brush.Accent}" Margin="0,4,0,0" />
+                                <TextBlock Text="{Binding PrefillCaption}" Style="{StaticResource Text.Caption}" Margin="0,2,0,0" />
                             </StackPanel>
                         </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
 
-            <TextBlock Text="{loc:Loc no_models_hint}" Style="{StaticResource Text.Caption}" Margin="4,6,0,18"
-                       TextWrapping="Wrap" />
-
-            <!-- ============ Downloads ============ -->
-            <Border Style="{StaticResource Card}" Margin="0,0,0,16"
-                    Visibility="{Binding Downloads.Count, Converter={StaticResource CountToVis}}">
-                <StackPanel>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="{loc:Loc downloads}" Style="{StaticResource Text.H2}" />
-                        <Button Grid.Column="1" Content="{loc:Loc refresh}" Style="{StaticResource GhostButton}"
-                                Command="{Binding RefreshDownloadsCommand}" Padding="10,4" MinHeight="26" FontSize="11.5" />
-                    </Grid>
-                    <ItemsControl ItemsSource="{Binding Downloads}" Margin="0,10,0,0">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Text="{Binding FileName}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Grid.Column="1" Text="{Binding StateText}" FontSize="11"
-                                                       Foreground="{DynamicResource Brush.Accent}" />
-                                        </Grid>
-                                        <ProgressBar Value="{Binding Percent, Mode=OneWay}" Maximum="100" Margin="0,5,0,3" />
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding ProgressText}" Style="{StaticResource Text.Caption}" />
-                                            <TextBlock Text="{Binding SpeedText}" Style="{StaticResource Text.Caption}" Margin="12,0,0,0" />
-                                        </StackPanel>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">
-                                        <Button Content="{loc:Loc pause}" Style="{StaticResource GhostButton}" Padding="9,3" MinHeight="24" FontSize="11"
-                                                Command="{Binding DataContext.PauseDownloadCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                CommandParameter="{Binding}"
-                                                Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}" />
-                                        <Button Content="{loc:Loc resume}" Style="{StaticResource GhostButton}" Padding="9,3" MinHeight="24" FontSize="11"
-                                                Command="{Binding DataContext.ResumeDownloadCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                CommandParameter="{Binding}"
-                                                Visibility="{Binding IsPaused, Converter={StaticResource BoolToVis}}" />
-                                        <Button Content="&#xE711;" Style="{StaticResource IconButton}" Margin="5,0,0,0"
-                                                Command="{Binding DataContext.CancelDownloadCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                CommandParameter="{Binding}"
-                                                Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}" />
-                                    </StackPanel>
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
-            </Border>
-
-            <!-- ============ HF catalog ============ -->
-            <Grid Margin="2,2,2,10">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="{loc:Loc hf_catalog}" Style="{StaticResource Text.H2}" />
-                <TextBlock Grid.Column="1" Text="{Binding CatalogCountText}" Style="{StaticResource Text.Caption}"
-                           VerticalAlignment="Center" />
-            </Grid>
-            <TextBlock Text="{loc:Loc download_hint}" Style="{StaticResource Text.Caption}" Margin="2,0,0,10" />
-
-            <ItemsControl ItemsSource="{Binding Catalog}" Margin="0,0,0,20">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <WrapPanel />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Border Style="{StaticResource Card}" Width="446" Margin="0,0,12,12" VerticalAlignment="Top">
+                        <Border Grid.Column="2" BorderBrush="{DynamicResource Brush.Border.Subtle}"
+                                BorderThickness="1,0,0,0" Padding="18,0,0,0">
                             <StackPanel>
-                                <TextBlock Text="{Binding Name}" FontSize="14.5" FontWeight="SemiBold"
+                                <TextBlock Text="VRAM" Style="{StaticResource Text.Section}" />
+                                <TextBlock Text="{Binding VramValueText}" FontFamily="{StaticResource Font.Mono}" FontSize="16"
+                                           Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding VramCaption}" Style="{StaticResource Text.Caption}" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="3" BorderBrush="{DynamicResource Brush.Border.Subtle}"
+                                BorderThickness="1,0,0,0" Padding="18,0,0,0">
+                            <StackPanel>
+                                <TextBlock Text="FREE" Style="{StaticResource Text.Section}" />
+                                <TextBlock Text="{Binding VramFreeText}" FontFamily="{StaticResource Font.Mono}" FontSize="16"
+                                           Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding VramFreeCaption}" Style="{StaticResource Text.Caption}" Margin="0,2,0,0"
                                            TextTrimming="CharacterEllipsis" />
-                                <WrapPanel Margin="0,8,0,3">
-                                    <Border Style="{StaticResource Chip}">
-                                        <TextBlock Text="{Binding Quant}" Style="{StaticResource ChipText}" />
-                                    </Border>
-                                    <Border Style="{StaticResource Chip}">
-                                        <TextBlock Text="{Binding ContextText, StringFormat='ctx {0}'}" Style="{StaticResource ChipText}" />
-                                    </Border>
-                                    <Border Style="{StaticResource Chip}">
-                                        <TextBlock Text="{Binding License}" Style="{StaticResource ChipText}" />
-                                    </Border>
-                                    <Border Style="{StaticResource Chip}"
-                                            Visibility="{Binding Entry.Multimodal, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock Text="{loc:Loc multimodal}" Style="{StaticResource ChipText}"
-                                                   Foreground="{DynamicResource Brush.Accent}" />
-                                    </Border>
-                                </WrapPanel>
-                                <TextBlock Text="{Binding Note}" FontSize="11" TextWrapping="Wrap"
-                                           Foreground="{DynamicResource Brush.TextDim}" MinHeight="28" />
-                                <Grid Margin="0,8,0,8">
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- ============ Body: table + inspector rail ============ -->
+                <Grid x:Name="BodyGrid">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="20" />
+                        <ColumnDefinition Width="260" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel x:Name="MainColumn" Grid.Row="0" Grid.Column="0">
+
+                        <!-- Installed models -->
+                        <Grid Margin="2,0,2,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{loc:Loc models_installed_title}" Style="{StaticResource Text.Subtitle}" VerticalAlignment="Center" />
+                                <Border Style="{StaticResource Pill}" Margin="10,0,0,0" Padding="8,1">
+                                    <TextBlock Text="{Binding ModelCountText}" Style="{StaticResource PillText}" />
+                                </Border>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="{loc:Loc disk_usage}" Style="{StaticResource Text.Caption}" Margin="0,0,6,0" />
+                                <TextBlock Text="{Binding ModelsDiskUsage}" Style="{StaticResource Text.Caption}"
+                                           FontFamily="{StaticResource Font.Mono}" Foreground="{DynamicResource Brush.Text.Primary}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Border Style="{StaticResource Card}" Padding="0" Margin="0,0,0,16">
+                            <StackPanel>
+                                <Border Background="{DynamicResource Brush.Surface.Raised}" CornerRadius="9,9,0,0"
+                                        BorderBrush="{DynamicResource Brush.Border.Subtle}" BorderThickness="0,0,0,1"
+                                        Padding="14,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="100" />
+                                            <ColumnDefinition Width="54" />
+                                            <ColumnDefinition Width="60" />
+                                            <ColumnDefinition Width="54" />
+                                            <ColumnDefinition Width="92" />
+                                            <ColumnDefinition Width="124" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="MODEL" Style="{StaticResource Text.Section}" Margin="6,0,0,0" />
+                                        <TextBlock Grid.Column="1" Text="FAMILY / PARAMS" Style="{StaticResource Text.Section}" />
+                                        <TextBlock Grid.Column="2" Text="QUANT" Style="{StaticResource Text.Section}" />
+                                        <TextBlock Grid.Column="3" Text="SIZE" Style="{StaticResource Text.Section}" />
+                                        <TextBlock Grid.Column="4" Text="CTX" Style="{StaticResource Text.Section}" />
+                                        <TextBlock Grid.Column="5" Text="STATE" Style="{StaticResource Text.Section}" />
+                                        <TextBlock Grid.Column="6" Text="ACTIONS" Style="{StaticResource Text.Section}"
+                                                   HorizontalAlignment="Right" />
+                                    </Grid>
+                                </Border>
+
+                                <ItemsControl ItemsSource="{Binding Models}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource Brush.Border.Subtle}" BorderThickness="0,0,0,1"
+                                                    Padding="14,9">
+                                                <Grid>
+                                                    <Border Width="2" Height="28" CornerRadius="1" HorizontalAlignment="Left"
+                                                            VerticalAlignment="Center" Background="{DynamicResource Brush.Accent}"
+                                                            Visibility="{Binding IsLoaded, Converter={StaticResource BoolToVis}}" />
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="100" />
+                                                            <ColumnDefinition Width="54" />
+                                                            <ColumnDefinition Width="60" />
+                                                            <ColumnDefinition Width="54" />
+                                                            <ColumnDefinition Width="92" />
+                                                            <ColumnDefinition Width="124" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <StackPanel Margin="6,0,8,0">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                                           ToolTip="{Binding PathText}" />
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding Source}" Style="{StaticResource Text.Caption}"
+                                                                       Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{Binding ActiveMessage}" FontSize="11"
+                                                                       Foreground="{DynamicResource Brush.Warn}" TextWrapping="Wrap"
+                                                                       Visibility="{Binding ActiveMessage, Converter={StaticResource NullToVis}}" />
+                                                        </StackPanel>
+
+                                                        <TextBlock Grid.Column="1" Text="{Binding FamilyText}" Style="{StaticResource Text.Caption}"
+                                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+
+                                                        <Border Grid.Column="2" Style="{StaticResource Chip}" Padding="6,1"
+                                                                HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0">
+                                                            <TextBlock Text="{Binding Quant}" Style="{StaticResource ChipText}" />
+                                                        </Border>
+
+                                                        <TextBlock Grid.Column="3" Text="{Binding SizeText}" Style="{StaticResource CellValue}" />
+                                                        <TextBlock Grid.Column="4" Text="{Binding ContextShortText}" Style="{StaticResource CellValue}" />
+
+                                                        <StackPanel Grid.Column="5" Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <Ellipse Width="6" Height="6" VerticalAlignment="Center">
+                                                                <Ellipse.Style>
+                                                                    <Style TargetType="Ellipse">
+                                                                        <Setter Property="Fill" Value="{DynamicResource Brush.Text.Tertiary}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding StateKind}" Value="ready">
+                                                                                <Setter Property="Fill" Value="{DynamicResource Brush.Text.Secondary}" />
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding StateKind}" Value="loaded">
+                                                                                <Setter Property="Fill" Value="{DynamicResource Brush.Accent}" />
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding StateKind}" Value="warn">
+                                                                                <Setter Property="Fill" Value="{DynamicResource Brush.Warn}" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Ellipse.Style>
+                                                            </Ellipse>
+                                                            <TextBlock Text="{Binding StateText}" FontSize="11" Margin="6,0,0,0"
+                                                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding StateKind}" Value="loaded">
+                                                                                <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                        </StackPanel>
+
+                                                        <StackPanel Grid.Column="6" Orientation="Horizontal" HorizontalAlignment="Right"
+                                                                    VerticalAlignment="Center">
+                                                            <Button Content="{loc:Loc load}" Style="{StaticResource TableActionSolid}"
+                                                                    Command="{Binding DataContext.LoadCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                    CommandParameter="{Binding}"
+                                                                    IsEnabled="{Binding CanLoad}"
+                                                                    Visibility="{Binding IsLoaded, Converter={StaticResource InverseBoolToVis}}"
+                                                                    ToolTip="{Binding VramEstimateText}" />
+                                                            <Button Content="Eject" Style="{StaticResource TableAction}"
+                                                                    Command="{Binding DataContext.UnloadCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                    Visibility="{Binding IsLoaded, Converter={StaticResource BoolToVis}}"
+                                                                    Margin="4,0,0,0" />
+                                                            <Button Content="&#xE838;" Style="{StaticResource TableGlyph}"
+                                                                    Command="{Binding DataContext.RevealCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                    CommandParameter="{Binding}"
+                                                                    ToolTip="Reveal model file" Margin="4,0,0,0" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="{loc:Loc no_models_hint}" Style="{StaticResource Text.Caption}" Margin="4,0,0,16"
+                                   TextWrapping="Wrap"
+                                   Visibility="{Binding Models.Count, Converter={StaticResource CountToVis}, ConverterParameter=invert}" />
+
+                        <!-- Turbo variants -->
+                        <Grid Margin="2,0,2,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{loc:Loc models_turbo_variants_title}" Style="{StaticResource Text.Subtitle}" VerticalAlignment="Center" />
+                                <Border Style="{StaticResource Pill}" Margin="10,0,0,0" Padding="8,1">
+                                    <TextBlock Text="9B · DFlash" Style="{StaticResource PillText}" />
+                                </Border>
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" Text="{loc:Loc models_turbo_measured_hint}" Style="{StaticResource Text.Caption}"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+
+                        <Border Style="{StaticResource Card}" Padding="0" Margin="0,0,0,16">
+                            <StackPanel>
+                                <Border Background="{DynamicResource Brush.Surface.Raised}" CornerRadius="9,9,0,0"
+                                        BorderBrush="{DynamicResource Brush.Border.Subtle}" BorderThickness="0,0,0,1"
+                                        Padding="14,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="64" />
+                                            <ColumnDefinition Width="72" />
+                                            <ColumnDefinition Width="72" />
+                                            <ColumnDefinition Width="64" />
+                                            <ColumnDefinition Width="60" />
+                                            <ColumnDefinition Width="112" />
+                                            <ColumnDefinition Width="72" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="MODE" Style="{StaticResource Text.Section}" Margin="6,0,0,0" />
+                                        <TextBlock Grid.Column="1" Text="CTX" Style="{StaticResource Text.Section}" />
+                                        <TextBlock Grid.Column="2" Text="DECODE T/S" Style="{StaticResource Text.Section}" />
+                                        <TextBlock Grid.Column="3" Text="PREFILL T/S" Style="{StaticResource Text.Section}" />
+                                        <TextBlock Grid.Column="4" Text="KV" Style="{StaticResource Text.Section}" />
+                                        <TextBlock Grid.Column="5" Text="{loc:Loc models_col_dflash}" Style="{StaticResource Text.Section}" />
+                                        <TextBlock Grid.Column="6" Text="FIT" Style="{StaticResource Text.Section}" />
+                                        <TextBlock Grid.Column="7" Text="ACTION" Style="{StaticResource Text.Section}"
+                                                   HorizontalAlignment="Right" />
+                                    </Grid>
+                                </Border>
+
+                                <ItemsControl ItemsSource="{Binding TurboModes}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource Brush.Border.Subtle}" BorderThickness="0,0,0,1"
+                                                    Padding="14,8" ToolTip="{Binding FitToolTip}">
+                                                <Grid>
+                                                    <Border Width="2" Height="26" CornerRadius="1" HorizontalAlignment="Left"
+                                                            VerticalAlignment="Center" Background="{DynamicResource Brush.Accent}"
+                                                            Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}" />
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="64" />
+                                                            <ColumnDefinition Width="72" />
+                                                            <ColumnDefinition Width="72" />
+                                                            <ColumnDefinition Width="64" />
+                                                            <ColumnDefinition Width="60" />
+                                                            <ColumnDefinition Width="112" />
+                                                            <ColumnDefinition Width="72" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <StackPanel Margin="6,0,8,0">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <TextBlock Text="{Binding ApiId}" FontSize="12.5" FontWeight="SemiBold"
+                                                                           VerticalAlignment="Center" FontFamily="{StaticResource Font.Mono}" />
+                                                                <Border Style="{StaticResource Badge.Warn}" Margin="7,0,0,0" Padding="5,1"
+                                                                        Visibility="{Binding IsExperimental, Converter={StaticResource BoolToVis}}">
+                                                                    <TextBlock Text="experimental" Style="{StaticResource Badge.Text}"
+                                                                               Foreground="{DynamicResource Brush.Warn}" />
+                                                                </Border>
+                                                                <Border Style="{StaticResource Chip.Accent}" Margin="7,0,0,0" Padding="5,1"
+                                                                        Visibility="{Binding IsDefault, Converter={StaticResource BoolToVis}}">
+                                                                    <TextBlock Text="default" Style="{StaticResource ChipText}"
+                                                                               Foreground="{DynamicResource Brush.Accent}" />
+                                                                </Border>
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding Title}" Style="{StaticResource Text.Caption}"
+                                                                       Margin="0,1,0,0" TextTrimming="CharacterEllipsis" />
+                                                        </StackPanel>
+
+                                                        <TextBlock Grid.Column="1" Text="{Binding ContextText}" Style="{StaticResource CellValue}"
+                                                                   ToolTip="{Binding ContextToolTip}" />
+                                                        <TextBlock Grid.Column="2" Text="{Binding DecodeText}" Style="{StaticResource CellValue}" />
+                                                        <TextBlock Grid.Column="3" Text="{Binding PrefillText}" Style="{StaticResource CellValue}" />
+                                                        <TextBlock Grid.Column="4" Text="{Binding KvText}" Style="{StaticResource CellValue}" />
+                                                        <TextBlock Grid.Column="5" Text="{Binding DraftText}" Style="{StaticResource CellValue}" />
+
+                                                        <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <Ellipse Width="6" Height="6" VerticalAlignment="Center">
+                                                                <Ellipse.Style>
+                                                                    <Style TargetType="Ellipse">
+                                                                        <Setter Property="Fill" Value="{DynamicResource Brush.Text.Tertiary}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding FitKind}" Value="ok">
+                                                                                <Setter Property="Fill" Value="{DynamicResource Brush.Accent}" />
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding FitKind}" Value="warn">
+                                                                                <Setter Property="Fill" Value="{DynamicResource Brush.Warn}" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Ellipse.Style>
+                                                            </Ellipse>
+                                                            <TextBlock Text="{Binding FitText}" FontSize="11" Margin="6,0,0,0"
+                                                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                        </StackPanel>
+
+                                                        <Grid Grid.Column="7" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                            <Button Content="{loc:Loc load}" Style="{StaticResource TableAction}"
+                                                                    Command="{Binding DataContext.ActivateModeCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                    CommandParameter="{Binding}"
+                                                                    IsEnabled="{Binding CanLoad}"
+                                                                    Visibility="{Binding IsActive, Converter={StaticResource InverseBoolToVis}}" />
+                                                            <Border Style="{StaticResource Pill}" Padding="7,1"
+                                                                    Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}">
+                                                                <TextBlock Text="{loc:Loc active}" Style="{StaticResource PillText}" FontSize="10.5" />
+                                                            </Border>
+                                                        </Grid>
+                                                    </Grid>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Smart 35B card -->
+                        <Border Style="{StaticResource Card}" Padding="16,12" Margin="0,0,0,16">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding SmartTitle}" Style="{StaticResource Text.Subtitle}" />
+                                        <Border Style="{StaticResource Pill}" Margin="10,0,0,0" Padding="8,1">
+                                            <TextBlock Text="{Binding SmartContextText}" Style="{StaticResource PillText}" FontSize="10.5" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding SmartExpertText}" Style="{StaticResource Text.Caption}" Margin="0,4,0,0" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                        <Border Style="{StaticResource Chip}" Padding="6,1" Margin="0,0,4,0">
+                                            <TextBlock Text="35B-A3B · MoE" Style="{StaticResource ChipText}" />
+                                        </Border>
+                                        <Border Style="{StaticResource Chip}" Padding="6,1" Margin="0,0,4,0">
+                                            <TextBlock Text="{Binding SmartKvText}" Style="{StaticResource ChipText}" />
+                                        </Border>
+                                        <Border Style="{StaticResource Chip}" Padding="6,1" Margin="0,0,0,0">
+                                            <TextBlock Text="64K context" Style="{StaticResource ChipText}" />
+                                        </Border>
+                                    </StackPanel>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <StackPanel Margin="0,0,22,0">
+                                        <TextBlock Text="DECODE" Style="{StaticResource Text.Section}" />
+                                        <TextBlock Text="{Binding SmartDecodeText}" FontFamily="{StaticResource Font.Mono}" FontSize="15"
+                                                   Foreground="{DynamicResource Brush.Accent}" Margin="0,3,0,0" />
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,22,0">
+                                        <TextBlock Text="PREFILL" Style="{StaticResource Text.Section}" />
+                                        <TextBlock Text="{Binding SmartPrefillText}" FontFamily="{StaticResource Font.Mono}" FontSize="15"
+                                                   Margin="0,3,0,0" />
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="PEAK VRAM" Style="{StaticResource Text.Section}" />
+                                        <TextBlock Text="{Binding SmartPeakVramText}" FontFamily="{StaticResource Font.Mono}" FontSize="15"
+                                                   Margin="0,3,0,0" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Downloads (only when something is actually downloading) -->
+                        <StackPanel Visibility="{Binding Downloads.Count, Converter={StaticResource CountToVis}}">
+                            <Grid Margin="2,0,2,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{loc:Loc downloads}" Style="{StaticResource Text.Subtitle}" />
+                                <Button Grid.Column="1" Content="{loc:Loc refresh}" Style="{StaticResource CodeCopyButton}"
+                                        Command="{Binding RefreshDownloadsCommand}" VerticalAlignment="Center" />
+                            </Grid>
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,16">
+                                <ItemsControl ItemsSource="{Binding Downloads}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,0,0,10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="{Binding FileName}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding StateText}" FontSize="11"
+                                                                   Foreground="{DynamicResource Brush.Accent}" Margin="8,0,0,0" />
+                                                    </Grid>
+                                                    <ProgressBar Value="{Binding Percent, Mode=OneWay}" Maximum="100" Margin="0,5,0,3" />
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="{Binding ProgressText}" Style="{StaticResource Text.Caption}" />
+                                                        <TextBlock Text="{Binding SpeedText}" Style="{StaticResource Text.Caption}" Margin="12,0,0,0" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">
+                                                    <Button Content="{loc:Loc pause}" Style="{StaticResource TableAction}"
+                                                            Command="{Binding DataContext.PauseDownloadCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                            CommandParameter="{Binding}"
+                                                            Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}" />
+                                                    <Button Content="{loc:Loc resume}" Style="{StaticResource TableAction}"
+                                                            Command="{Binding DataContext.ResumeDownloadCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                            CommandParameter="{Binding}"
+                                                            Visibility="{Binding IsPaused, Converter={StaticResource BoolToVis}}" />
+                                                    <Button Content="&#xE711;" Style="{StaticResource TableGlyph}" Margin="4,0,0,0"
+                                                            Command="{Binding DataContext.CancelDownloadCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                            CommandParameter="{Binding}"
+                                                            Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- HF catalog -->
+                        <Grid Margin="2,2,2,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{loc:Loc hf_catalog}" Style="{StaticResource Text.Subtitle}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="{Binding CatalogCountText}" Style="{StaticResource Text.Caption}"
+                                           Margin="10,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" Text="{loc:Loc download_hint}" Style="{StaticResource Text.Caption}"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="420" />
+                        </Grid>
+
+                        <Border Style="{StaticResource Card}" Padding="0" Margin="0,0,0,20">
+                            <ItemsControl ItemsSource="{Binding Catalog}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{DynamicResource Brush.Border.Subtle}" BorderThickness="0,0,0,1"
+                                                Padding="14,10">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="{Binding Name}" FontSize="12.5" FontWeight="SemiBold"
+                                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                        <Border Style="{StaticResource Chip}" Padding="6,1" Margin="8,0,0,0">
+                                                            <TextBlock Text="{Binding Quant}" Style="{StaticResource ChipText}" />
+                                                        </Border>
+                                                        <Border Style="{StaticResource Chip}" Padding="6,1" Margin="4,0,0,0">
+                                                            <TextBlock Text="{Binding ContextShortText, StringFormat='ctx {0}'}"
+                                                                       Style="{StaticResource ChipText}" />
+                                                        </Border>
+                                                        <Border Style="{StaticResource Chip}" Padding="6,1" Margin="4,0,0,0"
+                                                                Visibility="{Binding Entry.Multimodal, Converter={StaticResource BoolToVis}}">
+                                                            <TextBlock Text="{loc:Loc multimodal}" Style="{StaticResource ChipText}"
+                                                                       Foreground="{DynamicResource Brush.Accent}" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <TextBlock Text="{Binding Note}" Style="{StaticResource Text.Caption}"
+                                                               Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="560"
+                                                               HorizontalAlignment="Left" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" MinWidth="150">
+                                                    <TextBlock Text="{Binding SizeText}" Style="{StaticResource CellValue}"
+                                                               HorizontalAlignment="Right" />
+                                                    <Button Content="{loc:Loc download}" Style="{StaticResource TableAction}"
+                                                            Command="{Binding DownloadCommand}" HorizontalAlignment="Right"
+                                                            Margin="0,4,0,0" />
+                                                    <ProgressBar Value="{Binding Percent, Mode=OneWay}" Maximum="100"
+                                                                 Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}"
+                                                                 Margin="0,5,0,0" />
+                                                    <TextBlock Text="{Binding Status}" Style="{StaticResource Text.Caption}"
+                                                               HorizontalAlignment="Right" Margin="0,3,0,0"
+                                                               Visibility="{Binding Status, Converter={StaticResource NullToVis}}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- ============ Inspector rail ============ -->
+                    <StackPanel x:Name="RailColumn" Grid.Row="0" Grid.Column="2">
+                        <Border Style="{StaticResource Card.Raised}" Padding="14" Margin="0,0,0,12">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{Binding SizeText}" FontSize="12" />
-                                    <Button Grid.Column="1" Content="{loc:Loc download}" Style="{StaticResource AccentButton}"
-                                            Command="{Binding DownloadCommand}" Padding="12,4" MinHeight="26" FontSize="11.5" />
+                                    <TextBlock Text="{loc:Loc models_rail_storage}" Style="{StaticResource Text.Section}" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Text="{loc:Loc models}" FontFamily="{StaticResource Font.Mono}"
+                                               FontSize="10.5" Foreground="{DynamicResource Brush.Text.Secondary}" />
                                 </Grid>
-                                <ProgressBar Value="{Binding Percent, Mode=OneWay}" Maximum="100"
-                                             Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
-                                <TextBlock Text="{Binding Status}" Style="{StaticResource Text.Caption}" Margin="0,5,0,0"
-                                           Visibility="{Binding Status, Converter={StaticResource NullToVis}}" />
+                                <TextBlock Text="{Binding ModelsDiskUsage}" FontFamily="{StaticResource Font.Mono}" FontSize="20"
+                                           FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding DiskFreeText}" Style="{StaticResource Text.Caption}" Margin="0,4,0,10" />
+                                <TextBlock Text="{Binding ModelRootText}" Style="{StaticResource Text.Caption}"
+                                           FontFamily="{StaticResource Font.Mono}" TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding ModelRootText}" Margin="0,0,0,10" />
+                                <Button Content="{loc:Loc open_folder}" Style="{StaticResource Button.Ghost}"
+                                        Command="{Binding OpenModelFolderCommand}" HorizontalAlignment="Stretch"
+                                        MinHeight="28" FontSize="11" />
                             </StackPanel>
                         </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </StackPanel>
-    </ScrollViewer>
+
+                        <Border Style="{StaticResource Card.Raised}" Padding="14" Margin="0,0,0,12">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{loc:Loc models_rail_performance}" Style="{StaticResource Text.Section}" VerticalAlignment="Center" />
+                                    <Border Style="{StaticResource Badge.Ok}" Visibility="{Binding HasLiveMetrics, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{loc:Loc models_rail_live}" Style="{StaticResource Badge.Text}" FontSize="10"
+                                                   Foreground="{DynamicResource Brush.Accent}" />
+                                    </Border>
+                                </Grid>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <StackPanel Margin="0,0,0,10">
+                                        <TextBlock Text="{loc:Loc metric_decode}" Style="{StaticResource Text.Caption}" />
+                                        <TextBlock Text="{Binding RailDecodeText}" FontFamily="{StaticResource Font.Mono}" FontSize="13"
+                                                   Foreground="{DynamicResource Brush.Accent}" Margin="0,1,0,0" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="0,0,0,10">
+                                        <TextBlock Text="{loc:Loc metric_prefill}" Style="{StaticResource Text.Caption}" />
+                                        <TextBlock Text="{Binding RailPrefillText}" FontFamily="{StaticResource Font.Mono}" FontSize="13"
+                                                   Margin="0,1,0,0" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Row="1">
+                                        <TextBlock Text="{loc:Loc metric_ttft}" Style="{StaticResource Text.Caption}" />
+                                        <TextBlock Text="{Binding RailTtftText}" FontFamily="{StaticResource Font.Mono}" FontSize="13"
+                                                   Margin="0,1,0,0" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Row="1" Grid.Column="1">
+                                        <TextBlock Text="{loc:Loc metric_accept_rate}" Style="{StaticResource Text.Caption}" />
+                                        <TextBlock Text="{Binding RailAcceptText}" FontFamily="{StaticResource Font.Mono}" FontSize="13"
+                                                   Margin="0,1,0,0" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card.Raised}" Padding="14">
+                            <StackPanel>
+                                <TextBlock Text="ACTIVE MODE" Style="{StaticResource Text.Section}" />
+                                <TextBlock Text="{Binding ActiveModeTitle}" FontSize="14" FontWeight="SemiBold" Margin="0,6,0,0"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding ActiveModeMeta}" Style="{StaticResource Text.Caption}"
+                                           TextWrapping="Wrap" Margin="0,4,0,0" />
+                                <TextBlock Text="{Binding LoadedFileName}" Style="{StaticResource Text.Caption}"
+                                           FontFamily="{StaticResource Font.Mono}" TextTrimming="CharacterEllipsis"
+                                           Margin="0,8,0,0" ToolTip="{Binding LoadedFileName}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
 </UserControl>

@@ -64,10 +64,14 @@ public static class AppPaths
     public static string DownloadsFile => Path.Combine(Root, "downloads.json");
     public static string LogsDir => Path.Combine(Root, "logs");
 
+    /// <summary>llama-server slot save/restore directory (<c>--slot-save-path</c>).</summary>
+    public static string SlotsDir => Path.Combine(Root, "slots");
+
     public static void EnsureCreated()
     {
         Directory.CreateDirectory(Root);
         Directory.CreateDirectory(BenchDir);
         Directory.CreateDirectory(LogsDir);
+        Directory.CreateDirectory(SlotsDir);
     }
 }

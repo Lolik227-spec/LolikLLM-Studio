@@ -1,8 +1,10 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using LolikBackend.AutoTune;
 using LolikBackend.Contracts;
 using LolikBackend.Logging;
 using LolikBackend.Metrics;
+using LolikBackend.Modes;
 using LolikBackend.Proxy;
 using LolikBackend.Storage;
 using LolikBackend.Supervisor;
@@ -11,7 +13,7 @@ namespace LolikBackend.Api;
 
 public static class ApiEndpoints
 {
-    private const string Version = "1.0.0";
+    private const string Version = "1.0.1";
     private static readonly DateTime StartedAt = DateTime.UtcNow;
 
     public static void Map(WebApplication app)
@@ -51,8 +53,8 @@ public static class ApiEndpoints
             Results.Ok(await system.GetAsync(ct)));
 
         // ---- Models -------------------------------------------------------
-        app.MapGet("/api/models", (ModelCatalog catalog) =>
-            Results.Ok(new { models = catalog.Models }));
+        app.MapGet("/api/models", (ModelCatalog catalog, ModeService modes) =>
+            Results.Ok(new { models = catalog.Models.Select(m => DecorateModel(m, modes)).ToList() }));
 
         app.MapPost("/api/models/scan", async (ModelCatalog catalog, LogHub log) =>
         {
@@ -67,6 +69,7 @@ public static class ApiEndpoints
             ProfileStore profiles,
             SettingsStore settings,
             LlamaSupervisor supervisor,
+            ModeService modes,
             CancellationToken ct) =>
         {
             ModelInfo? model;
@@ -91,10 +94,15 @@ public static class ApiEndpoints
 
             var args = profile?.Args ?? DefaultArgs(model);
             var result = await supervisor.StartAsync(model.Path, args, model.Id, profile?.Id, ct);
+            // The engine now runs outside ModeService: never serve the previous mode's draft
+            // verification for it.
+            modes.ResetDraftState();
+            var modeId = modes.GetModeIdForProfile(profile?.Id) ?? modes.GetModeIdForPath(model.Path);
             settings.Update(s =>
             {
                 s.ActiveModelId = model.Id;
                 if (profile is not null) s.ActiveProfileId = profile.Id;
+                if (modeId is not null) s.ActiveMode = modeId;
             });
             return Results.Ok(new
             {
@@ -103,6 +111,7 @@ public static class ApiEndpoints
                 contextSize = result.ContextSize,
                 modelId = model.Id,
                 profileId = profile?.Id,
+                modeId,
             });
         });
 
@@ -115,13 +124,192 @@ public static class ApiEndpoints
         app.MapPost("/api/model/import", (ImportModelRequest request, ModelCatalog catalog) =>
             Results.Ok(catalog.Import(request.Path)));
 
+        // ---- Main modes (Smart / Turbo variants) ---------------------------
+        app.MapGet("/api/modes", async (ModeService modes, VramProbe vram, CancellationToken ct) =>
+        {
+            var activeDefinition = ModeCatalog.Find(modes.ActiveModeId);
+            var snapshot = await vram.GetAsync(refresh: false, ct);
+            return Results.Ok(new
+            {
+                activeMode = modes.ActiveModeId,
+                activeFamily = activeDefinition?.Family,
+                defaultMode = ModeCatalog.DefaultModeId,
+                autoAdapt = modes.AutoAdaptEnabled,
+                vramPressure = modes.VramPressureActive,
+                vramWarning = modes.VramWarning,
+                draftActive = modes.DraftActive,
+                draftRequested = modes.DraftRequested,
+                draftFallback = modes.DraftFallback,
+                draftReason = modes.DraftReason,
+                modes = await modes.ListModesAsync(ct),
+                job = modes.GetJob(),
+                vram = snapshot,
+                lastFit = modes.LastFit,
+            });
+        });
+
+        app.MapPost("/api/modes/{id}/activate", async (
+            string id, int? context, ModeService modes, CancellationToken ct) =>
+        {
+            try
+            {
+                var started = await modes.StartActivationAsync(id, context, ct);
+                return Results.Accepted(started.StatusUrl, started);
+            }
+            catch (ModeBusyException ex)
+            {
+                return Results.Json(new
+                {
+                    error = new { message = ex.Message, type = "busy", code = "busy" },
+                }, statusCode: StatusCodes.Status409Conflict);
+            }
+            catch (ModeNeedsChoiceException ex)
+            {
+                return Results.Json(new
+                {
+                    error = new
+                    {
+                        message = ex.Message,
+                        type = "needs_user_choice",
+                        code = "needs_user_choice",
+                    },
+                    modeId = ex.ModeId,
+                    fit = ex.Fit,
+                    suggestedContext = ex.Fit.SuggestedContext,
+                    suggestedDraft = ex.Fit.SuggestedDraft,
+                }, statusCode: StatusCodes.Status409Conflict);
+            }
+        });
+
+        app.MapGet("/api/modes/job", (ModeService modes) => Results.Ok(modes.GetJob()));
+
+        app.MapGet("/api/modes/{id}/status", (string id, ModeService modes) =>
+            Results.Ok(modes.GetJobForMode(id)));
+
+        // Dedicated VRAM view: the raw probe reading plus the planner's last decision.
+        app.MapGet("/api/vram", async (VramProbe vram, ModeService modes, CancellationToken ct) =>
+        {
+            var snapshot = await vram.GetAsync(refresh: true, ct);
+            return Results.Ok(new
+            {
+                available = snapshot.Available,
+                source = snapshot.Source,
+                timedOut = snapshot.TimedOut,
+                sampledAt = snapshot.SampledAt,
+                totalMb = snapshot.TotalMb,
+                usedMb = snapshot.UsedMb,
+                freeMb = snapshot.FreeMb,
+                dedicated = new
+                {
+                    totalMb = snapshot.TotalMb,
+                    usedMb = snapshot.UsedMb,
+                    freeMb = snapshot.FreeMb,
+                },
+                pressure = modes.VramPressure,
+                pressureActive = modes.VramPressureActive,
+                lastDecision = modes.LastFit,
+            });
+        });
+
+        // Runtime strip: the last request's real engine numbers plus live mode/VRAM state.
+        app.MapGet("/api/runtime", async (
+            RuntimeStats runtime, ModeService modes, VramProbe vram,
+            LlamaSupervisor supervisor, CancellationToken ct) =>
+        {
+            var sample = runtime.Last;
+            var snapshot = await vram.GetAsync(refresh: false, ct);
+            var mode = ModeCatalog.Find(modes.ActiveModeId);
+            return Results.Ok(new
+            {
+                activeMode = modes.ActiveModeId,
+                pipeline = sample?.Pipeline ?? "proxy",
+                last = sample,
+                history = runtime.History,
+                stale = sample?.Stale ?? true,
+                promptPerSecond = sample?.PromptPerSecond,
+                predictedPerSecond = sample?.PredictedPerSecond,
+                cacheN = sample?.CacheN,
+                promptN = sample?.PromptN,
+                reusedTokens = sample?.ReusedTokens,
+                contextTokens = sample?.ContextTokens,
+                contextSize = supervisor.ContextSize > 0
+                    ? supervisor.ContextSize
+                    : mode?.DefaultContextSize,
+                freeVramMb = snapshot.FreeMb,
+                vramPressure = modes.VramPressureActive || snapshot.FreeMb is > 0 and < 150,
+                vramWarning = modes.VramWarning,
+                autoAdapt = modes.AutoAdaptEnabled,
+                draftActive = modes.DraftActive,
+                draftRequested = modes.DraftRequested,
+                draftFallback = modes.DraftFallback,
+                draftReason = modes.DraftReason,
+                updatedAt = sample?.At,
+            });
+        });
+
+        // Header summary for the GUI: selected mode, actually loaded mode, port and context.
+        app.MapGet("/api/active", (ModeService modes, LlamaSupervisor supervisor, SettingsStore settings) =>
+        {
+            var snapshot = settings.Snapshot();
+            var loaded = modes.GetLoadedMode();
+            var selected = ModeCatalog.Find(snapshot.ActiveMode) ?? ModeCatalog.Find(modes.ActiveModeId);
+            var effective = loaded ?? selected;
+            var modelId = loaded is null
+                ? snapshot.ActiveModelId
+                : (modes.ResolveModelName(loaded.ModelPath)?.ModelId ?? loaded.ModelId);
+
+            return Results.Ok(new
+            {
+                activeMode = effective?.Id ?? modes.ActiveModeId,
+                activeFamily = effective?.Family,
+                selectedMode = selected?.Id,
+                loadedMode = loaded?.Id,
+                mode = effective is null ? null : new
+                {
+                    id = effective.Id,
+                    title = effective.Title,
+                    family = effective.Family,
+                    experimental = effective.Experimental,
+                },
+                loaded = supervisor.IsRunning,
+                state = supervisor.State,
+                modelId,
+                modelPath = supervisor.ModelPath ?? loaded?.ModelPath,
+                apiModelId = effective?.ModelId,
+                kvCacheType = effective?.KvCacheType,
+                profileId = supervisor.ProfileId ?? loaded?.ProfileId,
+                port = supervisor.Port > 0 ? supervisor.Port : snapshot.LlamaPort,
+                contextSize = supervisor.ContextSize > 0
+                    ? supervisor.ContextSize
+                    : effective?.DefaultContextSize,
+                effectiveContext = supervisor.ContextSize > 0
+                    ? supervisor.ContextSize
+                    : effective?.DefaultContextSize,
+                maxContext = effective?.ContextSize,
+                suggestedContext = modes.LastFit?.Fit.SuggestedContext,
+                fit = modes.LastFit?.Fit,
+                warning = modes.VramWarning,
+                vramPressure = modes.VramPressureActive,
+                autoAdapt = modes.AutoAdaptEnabled,
+                draftActive = modes.DraftActive,
+                draftRequested = modes.DraftRequested,
+                draftFallback = modes.DraftFallback,
+                draftReason = modes.DraftReason,
+                loadedAt = supervisor.LoadedAt?.ToString("O"),
+                generation = effective is null ? null : snapshot.ModeGeneration?
+                    .FirstOrDefault(kv => string.Equals(kv.Key, effective.Id, StringComparison.OrdinalIgnoreCase)).Value,
+            });
+        });
+
         // ---- Profiles -----------------------------------------------------
         app.MapGet("/api/profiles", (ProfileStore profiles) =>
             Results.Ok(new { profiles = profiles.List() }));
 
         app.MapPost("/api/profiles", (Profile profile, ProfileStore profiles) =>
         {
-            NormalizeProfile(profile, null);
+            var existing = profiles.Get(profile.Id);
+            NormalizeProfile(profile, existing);
+            MarkUserModified(profile, existing);
             return Results.Ok(profiles.Upsert(profile));
         });
 
@@ -130,6 +318,7 @@ public static class ApiEndpoints
             var existing = profiles.Get(id);
             profile.Id = id;
             NormalizeProfile(profile, existing);
+            MarkUserModified(profile, existing);
             return Results.Ok(profiles.Upsert(profile));
         });
 
@@ -145,18 +334,22 @@ public static class ApiEndpoints
             ModelCatalog catalog,
             SettingsStore settings,
             LlamaSupervisor supervisor,
+            ModeService modes,
             CancellationToken ct) =>
         {
             var profile = profiles.Get(id) ?? throw new KeyNotFoundException($"Profile '{id}' not found.");
             var model = catalog.Find(profile.ModelId)
                         ?? throw new KeyNotFoundException($"Model '{profile.ModelId}' for this profile was not found.");
             var result = await supervisor.StartAsync(model.Path, profile.Args, model.Id, profile.Id, ct);
+            modes.ResetDraftState();
+            var modeId = modes.GetModeIdForProfile(profile.Id) ?? modes.GetModeIdForPath(model.Path);
             settings.Update(s =>
             {
                 s.ActiveProfileId = profile.Id;
                 s.ActiveModelId = model.Id;
+                if (modeId is not null) s.ActiveMode = modeId;
             });
-            return Results.Ok(new { ok = true, pid = result.Pid, port = result.Port, profileId = profile.Id });
+            return Results.Ok(new { ok = true, pid = result.Pid, port = result.Port, profileId = profile.Id, modeId });
         });
 
         // ---- AutoTune -----------------------------------------------------
@@ -338,6 +531,35 @@ public static class ApiEndpoints
         "stable", "balanced", "turbo", "experimental", "lowmem",
     };
 
+    /// <summary>Adds mode metadata to the legacy model shape without removing any existing field.</summary>
+    private static JsonObject DecorateModel(ModelInfo model, ModeService modes)
+    {
+        var node = JsonSerializer.SerializeToNode(model, JsonIo.Options)?.AsObject() ?? new JsonObject();
+        var info = modes.DescribeModel(model);
+        node["modes"] = new JsonArray(info.Modes.Select(m => (JsonNode)JsonValue.Create(m)!).ToArray());
+        node["recommendedMode"] = info.RecommendedMode;
+        node["apiModelId"] = info.ApiModelId;
+        node["draftAvailable"] = info.DraftAvailable;
+        node["draftModelPath"] = info.DraftModelPath;
+        node["isBuiltinModeModel"] = info.IsBuiltinModeModel;
+        node["builtinModeId"] = info.BuiltinModeId;
+        return node;
+    }
+
+    /// <summary>Any user edit detaches a builtin profile from future automatic upgrades.</summary>
+    private static void MarkUserModified(Profile profile, Profile? existing)
+    {
+        if (existing is null) return;
+        if (existing.Builtin)
+        {
+            profile.Builtin = false;
+            profile.BuiltinRevision = existing.BuiltinRevision;
+        }
+
+        profile.ModeId ??= existing.ModeId;
+        profile.DraftEnabled ??= existing.DraftEnabled;
+    }
+
     private static void NormalizeProfile(Profile profile, Profile? existing)
     {
         if (string.IsNullOrWhiteSpace(profile.ModelId))
@@ -406,6 +628,43 @@ public static class ApiEndpoints
         to.ActiveModelId = from.ActiveModelId;
         to.HealthTimeoutSec = from.HealthTimeoutSec;
         to.TrialRequestTimeoutSec = from.TrialRequestTimeoutSec;
+
+        // Mode fields are nullable so a PUT from a 1.0 GUI (which does not know about modes)
+        // leaves the current selection and per-mode defaults intact.
+        if (!string.IsNullOrWhiteSpace(from.ActiveMode))
+        {
+            var mode = ModeCatalog.Find(from.ActiveMode)
+                       ?? throw new ArgumentException(
+                           $"activeMode '{from.ActiveMode}' is not valid. Allowed: " +
+                           string.Join(", ", ModeCatalog.All.Select(m => m.Id)) + ".");
+            to.ActiveMode = mode.Id;
+        }
+
+        if (from.ModeGeneration is not null)
+        {
+            to.ModeGeneration ??= new Dictionary<string, ModeGenerationSettings>();
+            foreach (var (key, value) in from.ModeGeneration)
+            {
+                var mode = ModeCatalog.Find(key)
+                           ?? throw new ArgumentException($"modeGeneration key '{key}' is not valid.");
+                to.ModeGeneration[mode.Id] = ModeCatalog.NormalizeGeneration(mode.Id, value);
+            }
+        }
+
+        if (from.ModeEnabled is not null)
+        {
+            to.ModeEnabled ??= new Dictionary<string, bool>();
+            foreach (var (key, value) in from.ModeEnabled)
+            {
+                var mode = ModeCatalog.Find(key)
+                           ?? throw new ArgumentException($"modeEnabled key '{key}' is not valid.");
+                to.ModeEnabled[mode.Id] = value;
+            }
+        }
+
+        // Adaptive runtime is opt-in. A PUT without the block keeps the existing policy.
+        if (from.Runtime is not null)
+            to.Runtime = new RuntimeSettings { AutoAdapt = from.Runtime.AutoAdapt };
     }
 }
 
@@ -413,3 +672,4 @@ public sealed class ImportModelRequest
 {
     public string Path { get; set; } = "";
 }
+

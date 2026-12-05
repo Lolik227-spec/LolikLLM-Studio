@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
+using System.Linq;
 using System.Windows.Threading;
 using LolikStudio.Infrastructure;
+using LolikStudio.Models;
 using LolikStudio.Services;
 
 namespace LolikStudio.ViewModels;
@@ -22,6 +24,38 @@ public sealed class NavItem : ObservableObject
     }
 }
 
+/// <summary>One context option in the top-bar selector (Fast 8K … XXL 128K).</summary>
+public sealed class ModeOptionViewModel : ObservableObject
+{
+    private bool _isSelectable = true;
+
+    public string Id { get; init; } = "";
+    public string ModeId { get; init; } = "";
+    public string Family { get; init; } = "";
+    public string Title { get; init; } = "";
+    public string ModelId { get; init; } = "";
+    public string ApiModelId { get; init; } = "";
+    public int ContextSize { get; init; }
+    public double? DecodeTps { get; init; }
+    public bool IsExperimental { get; init; }
+    public string Label { get; init; } = "";
+    public string Caption { get; init; } = "";
+    public string Display => string.IsNullOrWhiteSpace(Caption) ? Label : Label + " · " + Caption;
+
+    public bool IsSelectable
+    {
+        get => _isSelectable;
+        set
+        {
+            if (!Set(ref _isSelectable, value)) return;
+            OnPropertyChanged(nameof(Display));
+        }
+    }
+
+    public override string ToString() => Display;
+}
+
+
 public sealed class MainViewModel : ObservableObject, IDisposable
 {
     private readonly AppContext _ctx;
@@ -35,6 +69,23 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private string _backendStatusText = "";
     private bool _initialized;
     private bool _isBusy;
+    private bool _windowVisible = true;
+
+    private bool _hasModeData;
+    private bool _isModeSwitching;
+    private string? _modeSwitchText;
+    private string? _modeErrorText;
+    private string _selectedFamily = "turbo";
+    private string? _activeModeId;
+    private string? _activeApiModelId;
+    private string? _activeModeTitle;
+    private int? _activeModeContext;
+    private string? _smartModeId;
+    private string? _selectedTurboModeId = "turbo-balanced";
+    private ModeOptionViewModel? _selectedContextOption;
+    private CancellationTokenSource? _modeCts;
+    private bool _modeCancelByUser;
+    private bool _loadingModes;
 
     public MainViewModel(AppContext ctx)
     {
@@ -73,11 +124,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (p is NavItem item) SelectedNav = item;
         });
 
+        CancelModeSwitchCommand = new RelayCommand(_ => CancelModeSwitch());
+        DismissModeErrorCommand = new RelayCommand(_ => ModeErrorText = null);
+
         _healthTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
         _healthTimer.Tick += async (_, _) => await PollHealthAsync(silent: true);
 
         _api.OnlineChanged += OnApiOnlineChanged;
         LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
+        Chats.PropertyChanged += OnChatsPropertyChanged;
 
         BackendStatusText = L.T("status_checking");
     }
@@ -92,6 +147,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public SettingsViewModel Settings { get; }
 
     public System.Windows.Input.ICommand SelectNavCommand { get; }
+    public System.Windows.Input.ICommand CancelModeSwitchCommand { get; }
+    public System.Windows.Input.ICommand DismissModeErrorCommand { get; }
+
+    public ObservableCollection<ModeOptionViewModel> ContextOptions { get; } = new();
+
+    public bool IsChatsPage => string.Equals(_selectedNav?.Key, "chats", StringComparison.Ordinal);
+
+    public string HeaderTitle => IsChatsPage ? Chats.TitleText : CurrentTitle;
+    public string HeaderSubtitle => IsChatsPage ? Chats.CurrentSubtitle : CurrentSubtitle;
 
     public NavItem? SelectedNav
     {
@@ -126,9 +190,397 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string BackendStatusText { get => _backendStatusText; private set => Set(ref _backendStatusText, value); }
 
     public string BackendVersionText => string.IsNullOrWhiteSpace(_backendVersion) ? "" : "v" + _backendVersion;
-    public string AppVersion => "1.0.0";
+    public string AppVersion => AppVersionValue;
+    public const string AppVersionValue = "1.0.1";
     public string FooterText => $"{L.T("app_name")} · {L.T("app_tagline")}";
     public bool IsBusy { get => _isBusy; private set => Set(ref _isBusy, value); }
+
+    // ---------------- Main mode / context selector ----------------
+
+    public bool HasModeData
+    {
+        get => _hasModeData;
+        private set
+        {
+            if (!Set(ref _hasModeData, value)) return;
+            OnPropertyChanged(nameof(IsContextSelectorEnabled));
+            OnPropertyChanged(nameof(CanSwitchMode));
+        }
+    }
+
+    public bool IsModeSwitching
+    {
+        get => _isModeSwitching;
+        private set
+        {
+            if (!Set(ref _isModeSwitching, value)) return;
+            OnPropertyChanged(nameof(IsContextSelectorEnabled));
+            OnPropertyChanged(nameof(CanSwitchMode));
+        }
+    }
+
+    // Segments are only clickable when the backend exposes modes and no switch is in flight.
+    public bool CanSwitchMode => HasModeData && !IsModeSwitching;
+
+    public string? ModeSwitchText
+    {
+        get => _modeSwitchText;
+        private set
+        {
+            if (!Set(ref _modeSwitchText, value)) return;
+            OnPropertyChanged(nameof(HasModeSwitchStatus));
+        }
+    }
+    public bool HasModeSwitchStatus => !string.IsNullOrWhiteSpace(_modeSwitchText);
+
+    public string? ModeErrorText
+    {
+        get => _modeErrorText;
+        private set
+        {
+            if (!Set(ref _modeErrorText, value)) return;
+            OnPropertyChanged(nameof(HasModeError));
+        }
+    }
+
+    public bool HasModeError => !string.IsNullOrWhiteSpace(_modeErrorText);
+
+    public bool IsSmartSelected
+    {
+        get => _selectedFamily == "smart";
+        set
+        {
+            if (!value) { OnPropertyChanged(); return; }
+            RequestFamily("smart");
+        }
+    }
+
+    public bool IsTurboSelected
+    {
+        get => _selectedFamily == "turbo";
+        set
+        {
+            if (!value) { OnPropertyChanged(); return; }
+            RequestFamily("turbo");
+        }
+    }
+
+    public bool IsContextSelectorEnabled => HasModeData && _selectedFamily == "turbo" && !IsModeSwitching;
+
+    public ModeOptionViewModel? SelectedContextOption
+    {
+        get => _selectedContextOption;
+        set
+        {
+            var previous = _selectedContextOption;
+            if (!Set(ref _selectedContextOption, value) || value == null) return;
+            if (IsModeSwitching || !value.IsSelectable)
+            {
+                // Unavailable/experimental options stay visible but must not become the pending mode.
+                _selectedContextOption = previous;
+                OnPropertyChanged(nameof(SelectedContextOption));
+                return;
+            }
+            _selectedTurboModeId = value.ModeId;
+            _selectedFamily = "turbo";
+            RaiseModeSelection();
+            if (string.Equals(_activeModeId, value.ModeId, StringComparison.OrdinalIgnoreCase)) return;
+            _ = ActivateModeAsync(value.ModeId, value.Label);
+        }
+    }
+
+    public string ActiveModeSummary => string.IsNullOrWhiteSpace(_activeModeTitle)
+        ? ""
+        : (_activeModeContext is int ctx ? $"{_activeModeTitle} · {FormatContext(ctx)}" : _activeModeTitle);
+
+    private void RequestFamily(string family)
+    {
+        if (string.Equals(_selectedFamily, family, StringComparison.OrdinalIgnoreCase))
+        {
+            RaiseModeSelection();
+            return;
+        }
+
+        // Guard before mutating state so a click during a switch can't flip the highlight
+        // while nothing is actually switched.
+        if (!HasModeData || IsModeSwitching) return;
+
+        _selectedFamily = family;
+        RaiseModeSelection();
+
+        var target = family == "smart" ? _smartModeId : _selectedTurboModeId;
+        if (string.IsNullOrWhiteSpace(target)) return;
+        if (string.Equals(target, _activeModeId, StringComparison.OrdinalIgnoreCase)) return;
+        var label = family == "smart"
+            ? L.T("mode_smart")
+            : ContextOptions.FirstOrDefault(o => string.Equals(o.ModeId, target, StringComparison.OrdinalIgnoreCase))?.Label
+              ?? L.T("mode_turbo");
+        _ = ActivateModeAsync(target, label);
+    }
+
+    private void RaiseModeSelection()
+    {
+        OnPropertyChanged(nameof(IsSmartSelected));
+        OnPropertyChanged(nameof(IsTurboSelected));
+        OnPropertyChanged(nameof(IsContextSelectorEnabled));
+    }
+
+    public async Task LoadModesAsync(bool force = false)
+    {
+        if (_loadingModes || (IsModeSwitching && !force)) return;
+        _loadingModes = true;
+        try
+        {
+            var response = await _api.GetModesAsync();
+            var modes = response?.Modes;
+            if (modes == null || modes.Count == 0)
+            {
+                // The endpoint is still being implemented in parallel: keep the selector hidden,
+                // never throw a modal error for a missing capability.
+                if (!HasModeData) return;
+                HasModeData = false;
+                return;
+            }
+
+            HasModeData = true;
+            ApplyModes(response!);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Mode list failed: " + ex.Message);
+        }
+        finally
+        {
+            _loadingModes = false;
+        }
+    }
+
+    private void ApplyModes(ModesResponse response)
+    {
+        var modes = response.Modes ?? new List<ModeDto>();
+        var smart = modes.FirstOrDefault(m => string.Equals(m.Family, "smart", StringComparison.OrdinalIgnoreCase));
+        var turboModes = modes
+            .Where(m => string.Equals(m.Family, "turbo", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(m => m.ContextSize ?? m.MaxContextSize ?? 0)
+            .ToList();
+
+        _smartModeId = smart?.Id;
+        if (string.IsNullOrWhiteSpace(_smartModeId)) _smartModeId = "smart";
+
+        var active = modes.FirstOrDefault(m =>
+            string.Equals(m.Id, response.ActiveMode, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(m.ApiModelId, response.ActiveMode, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(m.ModelId, response.ActiveMode, StringComparison.OrdinalIgnoreCase));
+
+        ContextOptions.Clear();
+        foreach (var mode in turboModes)
+        {
+            var context = mode.ContextSize ?? mode.MaxContextSize ?? 0;
+            var decode = mode.Measured?.DecodeTps;
+            var measured = decode is > 0 ? decode.Value.ToString("0.0", System.Globalization.CultureInfo.CurrentCulture) + " t/s" : L.T("n_a");
+            var fitOk = mode.Fit?.Fits != false && mode.LaunchFit?.Fits != false;
+            var selectable = mode.Enabled && mode.Available && fitOk;
+            var caption = measured;
+            if (mode.Experimental) caption += " · " + L.T("mode_experimental");
+            if (!selectable) caption += " · " + L.T("mode_unavailable");
+
+            ContextOptions.Add(new ModeOptionViewModel
+            {
+                Id = mode.Id,
+                ModeId = mode.Id,
+                Family = mode.Family ?? "turbo",
+                Title = mode.Title ?? "",
+                ModelId = mode.ModelId ?? "",
+                ApiModelId = ModeApiId(mode),
+                ContextSize = context,
+                DecodeTps = decode,
+                IsExperimental = mode.Experimental,
+                Label = ContextLabel(context, mode),
+                Caption = caption,
+                IsSelectable = selectable
+            });
+        }
+
+        var activeFamily = active?.Family ?? response.ActiveFamily ?? _selectedFamily;
+        _selectedFamily = string.Equals(activeFamily, "smart", StringComparison.OrdinalIgnoreCase) ? "smart" : "turbo";
+        if (active != null)
+        {
+            _activeModeId = active.Id;
+            _activeApiModelId = ModeApiId(active);
+        }
+        _activeModeTitle = active?.Title ?? _activeModeTitle;
+        _activeModeContext = active?.ContextSize ?? _activeModeContext;
+
+        if (active != null && string.Equals(active.Family, "turbo", StringComparison.OrdinalIgnoreCase))
+            _selectedTurboModeId = active.Id;
+
+        var selected = ContextOptions.FirstOrDefault(o =>
+                           string.Equals(o.ModeId, _activeModeId, StringComparison.OrdinalIgnoreCase)) ??
+                       ContextOptions.FirstOrDefault(o =>
+                           string.Equals(o.ModeId, _selectedTurboModeId, StringComparison.OrdinalIgnoreCase)) ??
+                       ContextOptions.FirstOrDefault(o => o.IsSelectable) ??
+                       ContextOptions.FirstOrDefault();
+
+        _selectedContextOption = selected;
+        OnPropertyChanged(nameof(SelectedContextOption));
+        RaiseModeSelection();
+        OnPropertyChanged(nameof(ActiveModeSummary));
+        Chats.SetActiveMode(_activeModeTitle, _activeModeContext, _activeApiModelId);
+        // Prefer the supervisor's verified per-mode state; fall back to the top-level flag.
+        Chats.SetDraftState(
+            active?.DraftActive ?? response.DraftActive,
+            active?.DraftRequested ?? active?.DraftEnabled == true,
+            active?.DraftReason ?? active?.Warning);
+    }
+
+    private static string ModeApiId(ModeDto? mode)
+        => mode == null ? "" : (string.IsNullOrWhiteSpace(mode.ApiModelId) ? mode.ModelId ?? mode.Id : mode.ApiModelId);
+
+    private static string ContextLabel(int context, ModeDto mode)
+    {
+        var name = context switch
+        {
+            <= 8192 => "Fast",
+            <= 32768 => "Balanced",
+            <= 65536 => "Long",
+            _ => "XXL"
+        };
+        if (string.Equals(mode.Title, "Smart", StringComparison.OrdinalIgnoreCase)) name = "Smart";
+        return FormatContext(context) is var ctx && !string.IsNullOrWhiteSpace(ctx) ? $"{name} {ctx}" : name;
+    }
+
+    private static string FormatContext(int context)
+    {
+        if (context <= 0) return "";
+        if (context % 1024 == 0)
+        {
+            var k = context / 1024;
+            return k >= 128 ? "128K" : k + "K";
+        }
+        return context.ToString("N0", System.Globalization.CultureInfo.CurrentCulture);
+    }
+
+    private async Task ActivateModeAsync(string modeId, string label)
+    {
+        if (IsModeSwitching) return;
+        IsModeSwitching = true;
+        ModeErrorText = null;
+        ModeSwitchText = L.F("mode_loading", label);
+        Chats.SetModeSwitchState(true, L.T("mode_switching_composer"));
+        var cts = new CancellationTokenSource();
+        // Hard bound so a stuck backend job can never leave the UI switching forever.
+        cts.CancelAfter(TimeSpan.FromMinutes(15));
+        _modeCancelByUser = false;
+        _modeCts = cts;
+        var refresh = true;
+        var userCancelled = false;
+        var timedOut = false;
+        try
+        {
+            await _api.ActivateModeAsync(modeId, cts.Token);
+            while (!cts.IsCancellationRequested)
+            {
+                await Task.Delay(650, cts.Token);
+                var job = await _api.GetModeJobAsync(cts.Token);
+                if (job == null) break;
+                if (!string.IsNullOrWhiteSpace(job.Message)) ModeSwitchText = job.Message;
+                else if (job.Percent is int pct) ModeSwitchText = L.F("mode_loading_percent", label, pct);
+                if (!string.IsNullOrWhiteSpace(job.Error))
+                    throw new ControlApiException(job.Error!, null, job.Error);
+                if (!job.Running)
+                {
+                    if (job.Success == false)
+                        throw new ControlApiException(job.Message ?? L.T("mode_switch_failed"), null, job.Message);
+                    ModeSwitchText = null;
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            userCancelled = _modeCancelByUser;
+            timedOut = !userCancelled;
+            if (timedOut)
+            {
+                _ = _api.CancelModeSwitchAsync();
+                ModeErrorText = L.T("mode_switch_failed");
+                ModeSwitchText = null;
+                Log.Warn("Mode switch timed out after 15 minutes.");
+            }
+            else
+            {
+                ModeSwitchText = L.T("mode_switch_cancelled");
+            }
+            refresh = true;
+        }
+        catch (Exception ex)
+        {
+            ModeErrorText = DescribeApiError(ex);
+            ModeSwitchText = null;
+            refresh = true;
+            Log.Warn("Mode switch failed: " + ex.Message);
+        }
+        finally
+        {
+            IsModeSwitching = false;
+            Chats.SetModeSwitchState(false, null);
+            _modeCts?.Dispose();
+            _modeCts = null;
+        }
+
+        if (refresh)
+        {
+            await LoadModesAsync(force: true);
+            // When the backend restored the previous mode, reflect it in the selector instead of
+            // leaving the optimistically selected segment highlighted. Keep the user-facing
+            // cancellation text visible instead of wiping it the instant it appears.
+            if (!userCancelled) ModeSwitchText = null;
+        }
+
+        // Read the supervisor-verified draft state after every switch; never infer it from the
+        // selector, because a bad spec-type makes llama-server run without the draft silently.
+        Chats.RefreshRuntimeState();
+    }
+
+    private void CancelModeSwitch()
+    {
+        if (!IsModeSwitching) return;
+        _modeCancelByUser = true;
+        ModeSwitchText = L.T("mode_switch_cancelling");
+        try { _modeCts?.Cancel(); } catch (ObjectDisposedException) { }
+        _ = _api.CancelModeSwitchAsync();
+    }
+
+    private static string DescribeApiError(Exception ex)
+    {
+        if (ex is ControlApiException api && !string.IsNullOrWhiteSpace(api.Body))
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(api.Body);
+                var root = doc.RootElement;
+                foreach (var name in new[] { "error", "detail", "message", "title" })
+                {
+                    if (!root.TryGetProperty(name, out var value)) continue;
+                    if (value.ValueKind == System.Text.Json.JsonValueKind.String)
+                    {
+                        var text = value.GetString();
+                        if (!string.IsNullOrWhiteSpace(text)) return text!;
+                    }
+                    if (value.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                        value.TryGetProperty("message", out var inner) &&
+                        inner.ValueKind == System.Text.Json.JsonValueKind.String)
+                    {
+                        var text = inner.GetString();
+                        if (!string.IsNullOrWhiteSpace(text)) return text!;
+                    }
+                }
+            }
+            catch (System.Text.Json.JsonException) { }
+        }
+
+        return ex.Message;
+    }
 
     public async Task InitializeAsync()
     {
@@ -146,6 +598,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             SelectedNav = NavItems.First();
             _healthTimer.Start();
             try { await _ctx.Models.RefreshAsync(); } catch (Exception ex) { Log.Warn("Model refresh failed: " + ex.Message); }
+            try { await LoadModesAsync(); } catch (Exception ex) { Log.Warn("Mode refresh failed: " + ex.Message); }
         }
         finally
         {
@@ -234,7 +687,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void OnApiOnlineChanged(object? sender, bool online)
     {
         if (!online) IsBackendOnline = false;
-        else if (!IsBackendOnline) IsBackendOnline = true;
+        else
+        {
+            if (!IsBackendOnline) IsBackendOnline = true;
+            if (!HasModeData && !IsModeSwitching) _ = LoadModesAsync();
+        }
     }
 
     private void RaiseBackendText()
@@ -242,12 +699,23 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         BackendStatusText = IsBackendOnline ? L.T("status_online") : L.T("status_offline");
     }
 
+    /// <summary>Stops the chat runtime poll while the window is minimized/hidden.</summary>
+    public void SetWindowVisible(bool visible)
+    {
+        _windowVisible = visible;
+        Chats.SetViewVisible(visible && IsChatsPage);
+    }
+
     private void SwitchPage(NavItem nav)
     {
         if (_currentPage is IActivatable oldPage) oldPage.OnDeactivated();
+        Chats.SetViewVisible(_windowVisible && string.Equals(nav.Key, "chats", StringComparison.Ordinal));
         CurrentPage = _pages.TryGetValue(nav.Key, out var page) ? page : null;
         OnPropertyChanged(nameof(CurrentTitle));
         OnPropertyChanged(nameof(CurrentSubtitle));
+        OnPropertyChanged(nameof(IsChatsPage));
+        OnPropertyChanged(nameof(HeaderTitle));
+        OnPropertyChanged(nameof(HeaderSubtitle));
         if (page is IActivatable activatable)
         {
             _ = ActivatePageAsync(activatable, nav.Key);
@@ -271,6 +739,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         foreach (var nav in NavItems) nav.RefreshLocalization();
         OnPropertyChanged(nameof(CurrentTitle));
         OnPropertyChanged(nameof(CurrentSubtitle));
+        OnPropertyChanged(nameof(HeaderTitle));
+        OnPropertyChanged(nameof(HeaderSubtitle));
         OnPropertyChanged(nameof(FooterText));
         RaiseBackendText();
 
@@ -286,11 +756,24 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Monitoring.RefreshLocalization();
     }
 
+    private void OnChatsPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (!IsChatsPage) return;
+        if (e.PropertyName is nameof(ChatsViewModel.TitleText) or nameof(ChatsViewModel.CurrentSubtitle))
+        {
+            OnPropertyChanged(nameof(HeaderTitle));
+            OnPropertyChanged(nameof(HeaderSubtitle));
+        }
+    }
+
     public void Dispose()
     {
         _healthTimer.Stop();
         _api.OnlineChanged -= OnApiOnlineChanged;
         LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
+        Chats.PropertyChanged -= OnChatsPropertyChanged;
+        try { _modeCts?.Cancel(); } catch (ObjectDisposedException) { }
+        _modeCts?.Dispose();
         Chats.Dispose();
         Models.Dispose();
         LocalApi.Dispose();
@@ -299,3 +782,4 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Bench.Dispose();
     }
 }
+

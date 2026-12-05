@@ -24,3 +24,10 @@ logs/
 # local runtime state and portable bundle
 data/
 dist/
+backup/
+
+# test build artifacts at repo root
+/*.obj
+/*.exe
+/tests/*.obj
+/tests/*.exe

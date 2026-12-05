@@ -3,6 +3,7 @@
 param(
     [switch]$Clean,
     [switch]$NoCuda,
+    [switch]$Tests,
     [string]$Target = 'llama-server'
 )
 $ErrorActionPreference = 'Stop'
@@ -59,6 +60,7 @@ $cfg = @(
     '-DLLAMA_BUILD_EXAMPLES=ON',
     '-DLLAMA_BUILD_SERVER=ON'
 )
+if ($Tests) { $cfg = $cfg -replace '^-DLLAMA_BUILD_TESTS=OFF$', '-DLLAMA_BUILD_TESTS=ON' }
 if (-not $NoCuda) {
     $cfg += @('-DGGML_CUDA=ON', '-DCMAKE_CUDA_ARCHITECTURES=75', '-DGGML_CUDA_F16=ON')
 } else {

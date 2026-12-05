@@ -38,6 +38,10 @@ public sealed class SettingsViewModel : ObservableObject, ILocalizablePage
     private bool _shareDiagnostics;
     private bool _saveReasoning;
     private bool _allowLan;
+    private bool _contextEngine;
+    private bool _autoCompact;
+    private string _compactSuggest = "70";
+    private string _compactApply = "90";
     private string? _status;
     private bool _isBusy;
     private LanguageOption? _selectedLanguage;
@@ -66,6 +70,9 @@ public sealed class SettingsViewModel : ObservableObject, ILocalizablePage
 
     public LanguageOption[] Languages { get; }
     public ThemeOption[] Themes { get; }
+
+    /// <summary>Same version string shown in the title bar (single source in MainViewModel).</summary>
+    public string AppVersion => MainViewModel.AppVersionValue;
 
     public LanguageOption? SelectedLanguage
     {
@@ -102,6 +109,10 @@ public sealed class SettingsViewModel : ObservableObject, ILocalizablePage
     public bool ShareDiagnostics { get => _shareDiagnostics; set => Set(ref _shareDiagnostics, value); }
     public bool SaveReasoning { get => _saveReasoning; set => Set(ref _saveReasoning, value); }
     public bool AllowLan { get => _allowLan; set => Set(ref _allowLan, value); }
+    public bool ContextEngine { get => _contextEngine; set => Set(ref _contextEngine, value); }
+    public bool AutoCompact { get => _autoCompact; set => Set(ref _autoCompact, value); }
+    public string CompactSuggest { get => _compactSuggest; set => Set(ref _compactSuggest, value); }
+    public string CompactApply { get => _compactApply; set => Set(ref _compactApply, value); }
     public string? Status { get => _status; private set { if (Set(ref _status, value)) OnPropertyChanged(nameof(HasStatus)); } }
     public bool HasStatus => !string.IsNullOrWhiteSpace(_status);
     public bool IsBusy { get => _isBusy; private set { if (Set(ref _isBusy, value)) (SaveCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged(); } }
@@ -129,6 +140,10 @@ public sealed class SettingsViewModel : ObservableObject, ILocalizablePage
         _shareDiagnostics = s.ShareDiagnostics;
         _saveReasoning = s.SaveReasoning;
         _allowLan = s.AllowLan;
+        _contextEngine = s.ContextEngineEnabled;
+        _autoCompact = s.AutoCompact;
+        _compactSuggest = s.CompactSuggestPercent.ToString();
+        _compactApply = s.CompactApplyPercent.ToString();
         _selectedLanguage = Languages.FirstOrDefault(l => l.Code == LocalizationService.Instance.Language) ?? Languages[0];
         _selectedTheme = Themes.FirstOrDefault(t => t.Id == s.Theme) ?? Themes[0];
         OnPropertyChanged(string.Empty);
@@ -161,6 +176,11 @@ public sealed class SettingsViewModel : ObservableObject, ILocalizablePage
             if (!int.TryParse(IdleUnload, out var idle) || idle < 0)
                 errors.Add(L.T("invalid_idle"));
 
+            var suggestOk = int.TryParse(CompactSuggest, out var suggestPct) && suggestPct is >= 1 and <= 100;
+            var applyOk = int.TryParse(CompactApply, out var applyPct) && applyPct is >= 1 and <= 100;
+            if (!suggestOk || !applyOk) errors.Add(L.T("ctx_pct_invalid"));
+            else if (suggestPct > applyPct) errors.Add(L.T("ctx_pct_order"));
+
             if (errors.Count > 0)
             {
                 Status = string.Join("  ·  ", errors);
@@ -178,6 +198,10 @@ public sealed class SettingsViewModel : ObservableObject, ILocalizablePage
             s.ShareDiagnostics = ShareDiagnostics;
             s.SaveReasoning = SaveReasoning;
             s.AllowLan = AllowLan;
+            s.ContextEngineEnabled = ContextEngine;
+            s.AutoCompact = AutoCompact;
+            s.CompactSuggestPercent = suggestPct;
+            s.CompactApplyPercent = applyPct;
             if (SelectedLanguage != null) s.Language = SelectedLanguage.Code;
             if (SelectedTheme != null) s.Theme = SelectedTheme.Id;
             _ctx.Settings.Save();

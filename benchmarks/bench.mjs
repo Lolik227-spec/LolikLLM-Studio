@@ -15,6 +15,8 @@ const PROFILE = argv.profile ?? 'default';
 const MAXTOK = parseInt(argv.tokens ?? '96', 10);
 const REPEAT = parseInt(argv.repeat ?? '1', 10);
 const SUITES = (argv.suite ?? 'dialog,code').split(',');
+const KEY = argv.key ?? process.env.LOLIK_API_KEY ?? null;
+const AUTH = KEY ? { authorization: `Bearer ${KEY}` } : {};
 
 const PROMPTS = {
   dialog: 'Explain in plain language why multiplying two 300-digit numbers by hand is slower than multiplying two 3-digit numbers, and what an algorithm designer does about it.',
@@ -42,7 +44,7 @@ async function streamChat(prompt, { jsonSchema = null } = {}) {
   const t0 = performance.now();
   const res = await fetch(`${URL_BASE}/chat/completions`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...AUTH },
     body: JSON.stringify(body),
   });
   if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);

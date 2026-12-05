@@ -15,7 +15,7 @@
 
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="238" />
+            <ColumnDefinition Width="264" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
@@ -23,44 +23,50 @@
         <Border Grid.Column="0" Background="{DynamicResource Brush.BgPanel}"
                 BorderBrush="{DynamicResource Brush.Border}" BorderThickness="0,0,1,0">
             <DockPanel>
-                <Grid DockPanel.Dock="Top" Margin="18,20,18,16">
+                <!-- Brand -->
+                <Grid DockPanel.Dock="Top" Margin="18,20,18,18">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <Border Width="36" Height="36" CornerRadius="10" Background="{DynamicResource Brush.Accent}">
-                        <TextBlock Text="L" FontSize="19" FontWeight="Bold" Foreground="#05130B"
+                    <Border Width="30" Height="30" CornerRadius="8" Background="{DynamicResource Brush.Accent}">
+                        <TextBlock Text="L" FontSize="16" FontWeight="Bold"
+                                   Foreground="{DynamicResource Brush.Text.OnAccent}"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
-                    <StackPanel Grid.Column="1" Margin="11,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="LolikLLM" FontSize="15" FontWeight="SemiBold" />
-                        <TextBlock Text="STUDIO" FontSize="9.5" Foreground="{DynamicResource Brush.TextDim}"
+                    <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="LolikLLM" FontSize="14" FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="STUDIO" FontSize="11" Foreground="{DynamicResource Brush.TextDim}"
                                    FontWeight="SemiBold" Margin="0,1,0,0" />
                     </StackPanel>
                 </Grid>
 
+                <!-- Backend footer -->
                 <StackPanel DockPanel.Dock="Bottom" Margin="16,0,16,16">
                     <Border Style="{StaticResource Divider}" Margin="0,10,0,12" />
-                    <Grid Margin="2,0,2,6">
+                    <Grid Margin="2,0,2,4">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Ellipse Style="{StaticResource StatusDot}"
+                        <Ellipse Style="{StaticResource StatusDot}" VerticalAlignment="Center"
                                  Fill="{Binding IsBackendOnline, Converter={StaticResource BoolToBrush}}" />
-                        <StackPanel Grid.Column="1" Margin="7,0,0,0">
+                        <StackPanel Grid.Column="1" Margin="8,0,0,0">
                             <TextBlock Text="{Binding BackendStatusText}" FontSize="11.5" />
-                            <TextBlock Text="{Binding BackendVersionText}" FontSize="10.5"
-                                       Foreground="{DynamicResource Brush.TextDim}" />
+                            <TextBlock Text="{Binding BackendVersionText}" FontSize="11"
+                                       Foreground="{DynamicResource Brush.TextDim}"
+                                       TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </Grid>
                     <TextBlock Text="{Binding Chats.StorageKind, StringFormat='SQLite/JSON · {0}'}"
-                               FontSize="10" Foreground="{DynamicResource Brush.TextDim}" Margin="2,0,0,0" />
-                    <TextBlock Text="{Binding AppVersion, StringFormat='v{0}'}" FontSize="10"
+                               FontSize="11" Foreground="{DynamicResource Brush.TextDim}" Margin="2,0,0,0" />
+                    <TextBlock Text="{Binding AppVersion, StringFormat='v{0}'}" FontSize="11"
                                Foreground="{DynamicResource Brush.TextDim}" Margin="2,2,0,0" />
                 </StackPanel>
 
-                <ListBox x:Name="NavList" Margin="10,4,10,8"
+                <!-- Nav list: 2 px accent rail comes from NavItem -->
+                <ListBox x:Name="NavList" Margin="10,0,10,8"
                          ItemsSource="{Binding NavItems}"
                          SelectedItem="{Binding SelectedNav, Mode=TwoWay}"
                          ItemContainerStyle="{StaticResource NavItem}"
@@ -73,11 +79,11 @@
                                     <ColumnDefinition Width="26" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="{Binding Glyph}" FontFamily="{StaticResource Font.Icon}" FontSize="15"
-                                           VerticalAlignment="Center"
+                                <TextBlock Text="{Binding Glyph}" FontFamily="{StaticResource Font.Icon}"
+                                           FontSize="15" VerticalAlignment="Center"
                                            Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" />
-                                <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="13.5" Margin="4,0,0,0"
-                                           VerticalAlignment="Center"
+                                <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="13" Margin="4,0,0,0"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                            Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" />
                             </Grid>
                         </DataTemplate>
@@ -89,41 +95,102 @@
         <!-- ============ Content ============ -->
         <Grid Grid.Column="1">
             <Grid.RowDefinitions>
-                <RowDefinition Height="74" />
+                <RowDefinition Height="72" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
+            <!-- Top bar: title + Turbo/Smart + context selector -->
             <Border Grid.Row="0" BorderBrush="{DynamicResource Brush.Border}" BorderThickness="0,0,0,1"
-                    Background="{DynamicResource Brush.Bg}" Padding="24,0">
+                    Background="{DynamicResource Brush.Bg}" Padding="22,0">
                 <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" MinWidth="160" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
+
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="{Binding CurrentTitle}" FontSize="20" FontWeight="SemiBold"
+                        <TextBlock Text="{Binding HeaderTitle}" FontSize="18" FontWeight="SemiBold"
                                    TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="{Binding CurrentSubtitle}" FontSize="11.5" Margin="0,2,0,0"
+                        <TextBlock Text="{Binding HeaderSubtitle}" FontSize="11" Margin="0,2,0,0"
                                    Foreground="{DynamicResource Brush.TextDim}" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
 
-                    <Border Grid.Column="1" VerticalAlignment="Center" Background="{DynamicResource Brush.BgPanel}"
-                            BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1" CornerRadius="10"
-                            Padding="11,6">
-                        <StackPanel Orientation="Horizontal">
-                            <Ellipse Style="{StaticResource StatusDot}"
-                                     Fill="{Binding IsBackendOnline, Converter={StaticResource BoolToBrush}}" />
-                            <TextBlock Text="{Binding BackendStatusText}" FontSize="11.5" Margin="7,0,0,0" />
-                            <TextBlock Text="{Binding BackendVersionText}" FontSize="11" Margin="6,0,0,0"
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
+                                Visibility="{Binding IsChatsPage, Converter={StaticResource BoolToVis}}">
+                        <Border Style="{StaticResource SegmentedGroup}"
+                                Visibility="{Binding HasModeData, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Orientation="Horizontal">
+                                <ToggleButton Style="{StaticResource SegButton}"
+                                              Content="{loc:Loc mode_turbo}"
+                                              IsChecked="{Binding IsTurboSelected, Mode=TwoWay}"
+                                              IsEnabled="{Binding CanSwitchMode}" />
+                                <ToggleButton Style="{StaticResource SegButton}"
+                                              Content="{loc:Loc mode_smart}"
+                                              IsChecked="{Binding IsSmartSelected, Mode=TwoWay}"
+                                              IsEnabled="{Binding CanSwitchMode}" />
+                            </StackPanel>
+                        </Border>
+
+                        <ComboBox Width="228" Margin="10,0,0,0" VerticalAlignment="Center"
+                                  ItemsSource="{Binding ContextOptions}"
+                                  SelectedItem="{Binding SelectedContextOption, Mode=TwoWay}"
+                                  IsEnabled="{Binding IsContextSelectorEnabled}"
+                                  ToolTip="{Binding ActiveModeSummary}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Display}" TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Opacity" Value="1" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSelectable}" Value="False">
+                                                        <Setter Property="Opacity" Value="0.45" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+
+                        <StackPanel Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center"
+                                    Visibility="{Binding IsModeSwitching, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding ModeSwitchText}" FontSize="11" MaxWidth="220"
+                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                        Foreground="{DynamicResource Brush.TextDim}" />
+                            <Button Content="{loc:Loc cancel}" Style="{StaticResource Button.Link}"
+                                    Command="{Binding CancelModeSwitchCommand}" Margin="8,0,0,0" FontSize="11" />
                         </StackPanel>
-                    </Border>
+                    </StackPanel>
                 </Grid>
             </Border>
 
-            <ContentControl x:Name="PageHost" Grid.Row="1"
+            <!-- Mode error banner: real backend message, dismissible -->
+            <Border Grid.Row="1" Background="{DynamicResource Brush.Danger.Soft}"
+                    BorderBrush="{DynamicResource Brush.Danger}" BorderThickness="0,0,0,1"
+                    Padding="22,8" Visibility="{Binding HasModeError, Converter={StaticResource BoolToVis}}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource Font.Icon}" FontSize="13"
+                               Foreground="{DynamicResource Brush.Danger}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding ModeErrorText}" FontSize="12" Margin="8,0,12,0"
+                               TextWrapping="Wrap" VerticalAlignment="Center"
+                               Foreground="{DynamicResource Brush.Text.Primary}" />
+                    <Button Grid.Column="2" Content="&#xE711;" Style="{StaticResource IconButton}"
+                            Width="26" Height="26" MinHeight="26" FontSize="11"
+                            Command="{Binding DismissModeErrorCommand}" ToolTip="{loc:Loc close}" />
+                </Grid>
+            </Border>
+
+            <ContentControl x:Name="PageHost" Grid.Row="2"
                             Content="{Binding CurrentPage}"
-                            Margin="24,18,24,20"
+                            Margin="16,14,16,16"
                             HorizontalContentAlignment="Stretch"
                             VerticalContentAlignment="Stretch" />
         </Grid>

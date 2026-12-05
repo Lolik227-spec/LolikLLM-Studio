@@ -19,11 +19,39 @@ public static class JsonIo
             if (!File.Exists(path)) return fallback();
             var json = File.ReadAllText(path);
             if (string.IsNullOrWhiteSpace(json)) return fallback();
-            return JsonSerializer.Deserialize<T>(json, Options) ?? fallback();
+            var loaded = JsonSerializer.Deserialize<T>(json, Options);
+            if (loaded is null)
+            {
+                Quarantine(path);
+                return fallback();
+            }
+            return loaded;
         }
         catch
         {
+            Quarantine(path);
             return fallback();
+        }
+    }
+
+    /// <summary>
+    /// Moves an unreadable document aside before the caller writes defaults, so a corrupt file is
+    /// never silently replaced and the user's data stays recoverable.
+    /// </summary>
+    private static void Quarantine(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return;
+            var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss-fff");
+            var target = $"{path}.corrupt-{stamp}";
+            var suffix = 1;
+            while (File.Exists(target)) target = $"{path}.corrupt-{stamp}-{suffix++}";
+            File.Move(path, target);
+        }
+        catch
+        {
+            // Best effort: a locked file must not prevent the backend from starting.
         }
     }
 

@@ -1,0 +1,480 @@
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index db54aef..34814a8 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -1010,6 +1010,14 @@ struct common_speculative_impl_draft_dflash : public common_speculative_impl {
+     // inject target features from the target's device buffer instead of host copies (env LLAMA_DFLASH_DEV=0 disables)
+     bool use_dev_features = false;
+ 
++    // optional adaptive draft limit (env LLAMA_DFLASH_ADAPT=1): drop block positions whose measured acceptance is low
++    bool    adapt_on         = false;
++    float   adapt_min        = 0.15f;
++    int32_t adapt_cap        = -1;
++    int32_t adapt_probe_wait = 0;
++    std::vector<float>   adapt_pos_acc;
++    std::vector<int32_t> last_n_draft;
++
+     common_speculative_impl_draft_dflash(const common_params_speculative & params, uint32_t n_seq)
+         : common_speculative_impl_draft_dflash(params, n_seq, COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH)
+     {
+@@ -1119,6 +1127,24 @@ protected:
+             llama_set_embeddings_layer_inp(ctx_tgt, (uint32_t) target_layer_ids[k], true);
+         }
+ 
++        adapt_pos_acc.assign((size_t) std::max(0, this->params.n_max), 0.5f);
++        last_n_draft.assign(n_seq, 0);
++        adapt_cap = this->params.n_max;
++        {
++            const char * env = getenv("LLAMA_DFLASH_ADAPT");
++            adapt_on = env != nullptr && atoi(env) != 0;
++            if (adapt_on) {
++                const char * env_min = getenv("LLAMA_DFLASH_ADAPT_MIN");
++                if (env_min != nullptr) {
++                    const float v = (float) atof(env_min);
++                    if (v > 0.0f && v < 1.0f) {
++                        adapt_min = v;
++                    }
++                }
++                LOG_INF("%s: adaptive draft limit on, min per-position acceptance = %.3f\n", __func__, (double) adapt_min);
++            }
++        }
++
+         // the device buffer keeps layers in ascending id order, the fc input expects target_layer_ids order
+         {
+             const char * env = getenv("LLAMA_DFLASH_DEV");
+@@ -1140,6 +1166,34 @@ protected:
+         llama_set_causal_attn(ctx_dft, causal_attn); // DFlash needs non-causal attention unless the model says otherwise
+     }
+ 
++    // widest block this round: the configured n_max, the per-call limit and the adaptive limit, all shared by the batch
++    int32_t draft_round_n_max(const common_speculative_draft_params_vec & dparams) {
++        if (adapt_on && adapt_cap <= 0) {
++            // a disabled drafter retries one position now and then, or it can never see acceptance recover
++            if (++adapt_probe_wait >= 64) {
++                adapt_probe_wait = 0;
++                adapt_cap = std::min(this->params.n_max, 1);
++            }
++        }
++
++        int32_t n = adapt_on ? std::min(this->params.n_max, adapt_cap) : this->params.n_max;
++        for (const auto & dp : dparams) {
++            if (!dp.drafting) {
++                continue;
++            }
++            if (dp.n_max >= 0) {
++                n = std::min(n, dp.n_max);
++            }
++        }
++
++        // n_min would discard every adaptive draft below it, so keep the limit at n_min
++        if (adapt_on && n > 0 && n < this->params.n_min) {
++            n = std::min(this->params.n_max, this->params.n_min);
++        }
++
++        return std::max(0, n);
++    }
++
+     // LiliCorr and the Inkling2 DSpark keep context features from h_nextn; the other heads only need the KV cache
+     // called after the injection of a chunk, while h_nextn still holds the context features of batch_inject
+     virtual void store_context_features(llama_seq_id /*seq_id*/, int32_t /*n_chunk*/) {}
+@@ -1288,6 +1342,14 @@ public:
+ 
+         batch.clear();
+ 
++        const int32_t n_draft_round = draft_round_n_max(dparams);
++        if (n_draft_round <= 0) {
++            for (auto & n : last_n_draft) {
++                n = 0;
++            }
++            return;
++        }
++
+         // build one batch holding every drafting sequence's noise block into a single decode
+         // record where each block starts and its size
+         std::vector<int32_t> i_block_beg(n_seq, -1);
+@@ -1296,6 +1358,7 @@ public:
+         for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+             auto & dp = dparams[seq_id];
+             if (!dp.drafting) {
++                last_n_draft[seq_id] = 0;
+                 continue;
+             }
+ 
+@@ -1303,7 +1366,7 @@ public:
+ 
+             const int32_t n = (int32_t) dp.pos0;
+ 
+-            const int32_t n_draft = params.n_max;
++            const int32_t n_draft = n_draft_round;
+             const int32_t n_block_tokens = n_draft + 1;
+             i_block_beg[seq_id] = batch.size();
+             n_block    [seq_id] = n_block_tokens;
+@@ -1362,11 +1425,41 @@ public:
+             if (result.size() < (size_t) params.n_min) {
+                 result.clear();
+             }
++
++            last_n_draft[seq_id] = (int32_t) result.size();
+         }
+     }
+ 
+-    void accept(llama_seq_id /*seq_id*/, uint16_t /*n_accepted*/, bool /*is_other*/) override {
+-        // noop
++    void accept(llama_seq_id seq_id, uint16_t n_accepted, bool is_other) override {
++        if (is_other || !adapt_on) {
++            return;
++        }
++        if (seq_id < 0 || seq_id >= (llama_seq_id) n_seq) {
++            return;
++        }
++
++        const int32_t n_draft = last_n_draft[seq_id];
++        if (n_draft <= 0) {
++            return;
++        }
++
++        // per-position acceptance, so a position below the floor stops being drafted
++        const float beta = 0.1f;
++        for (int32_t i = 0; i < n_draft && i < (int32_t) adapt_pos_acc.size(); ++i) {
++            const float hit = i < (int32_t) n_accepted ? 1.0f : 0.0f;
++            adapt_pos_acc[i] += beta * (hit - adapt_pos_acc[i]);
++        }
++
++        int32_t cap = 0;
++        while (cap < this->params.n_max && cap < (int32_t) adapt_pos_acc.size() && adapt_pos_acc[cap] >= adapt_min) {
++            ++cap;
++        }
++        if (cap != adapt_cap) {
++            LOG_DBG("%s: adaptive draft limit %d -> %d (seq %d, accepted %u of %d)\n",
++                    __func__, adapt_cap, cap, (int) seq_id, (unsigned) n_accepted, n_draft);
++        }
++        adapt_cap = cap;
++        last_n_draft[seq_id] = 0;
+     }
+ };
+ 
+@@ -1665,6 +1758,14 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+ 
+         batch.clear();
+ 
++        const int32_t n_draft_round = draft_round_n_max(dparams);
++        if (n_draft_round <= 0) {
++            for (auto & n : last_n_draft) {
++                n = 0;
++            }
++            return;
++        }
++
+         // build one batch holding every drafting sequence's noise block into a single decode
+         // record where each block starts and its size
+         std::vector<int32_t> i_block_beg(n_seq, -1);
+@@ -1673,6 +1774,7 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+         for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+             auto & dp = dparams[seq_id];
+             if (!dp.drafting) {
++                last_n_draft[seq_id] = 0;
+                 continue;
+             }
+ 
+@@ -1680,7 +1782,7 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+ 
+             const int32_t n = (int32_t) dp.pos0;
+ 
+-            const int32_t n_draft = params.n_max;
++            const int32_t n_draft = n_draft_round;
+             const int32_t n_block_tokens = n_draft + 1;
+             i_block_beg[seq_id] = batch.size();
+             n_block    [seq_id] = n_block_tokens;
+@@ -1785,6 +1887,8 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+                     dp.result_q->clear();
+                 }
+             }
++
++            last_n_draft[seq_id] = (int32_t) result.size();
+         }
+     }
+ };
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 0a31c21..09647b7 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -1256,6 +1256,35 @@ static bool ggml_cuda_can_fuse(const struct ggml_cgraph *                cgraph,
+         return true;
+     }
+ 
++    if (ops.size() == 3 && ops.begin()[0] == GGML_OP_ADD && ops.begin()[1] == GGML_OP_UNARY && ops.begin()[2] == GGML_OP_MUL
++     && unary_ops.size() == 1 && unary_ops.begin()[0] == GGML_UNARY_OP_SOFTPLUS) {
++        const ggml_tensor * add   = cgraph->nodes[node_idx];
++        const ggml_tensor * unary = cgraph->nodes[node_idx+1];
++        const ggml_tensor * mul   = cgraph->nodes[node_idx+2];
++
++        if (ggml_get_unary_op(unary) != GGML_UNARY_OP_SOFTPLUS ||
++            add->type != GGML_TYPE_F32 || unary->type != GGML_TYPE_F32 || mul->type != GGML_TYPE_F32) {
++            return false;
++        }
++
++        // the add and the mul each broadcast a 1-D vector over the trailing dimensions
++        const ggml_tensor * x     = add->src[0];
++        const ggml_tensor * bias  = add->src[1];
++        const ggml_tensor * scale = mul->src[0] == unary ? mul->src[1] : mul->src[0];
++
++        if (scale == unary || x->type != GGML_TYPE_F32 || !ggml_is_contiguous(x)) {
++            return false;
++        }
++        if (bias->type != GGML_TYPE_F32 || bias->nb[0] != sizeof(float) || ggml_nelements(bias) != add->ne[0]) {
++            return false;
++        }
++        if (scale->type != GGML_TYPE_F32 || scale->nb[0] != sizeof(float) || ggml_nelements(scale) != mul->ne[0]) {
++            return false;
++        }
++
++        return true;
++    }
++
+     if (ops.size() == 2 && ops.begin()[0] == GGML_OP_UNARY && ops.begin()[1] == GGML_OP_MUL
+      && unary_ops.size() == 1 && (unary_ops.begin()[0] == GGML_UNARY_OP_SILU || unary_ops.begin()[0] == GGML_UNARY_OP_SIGMOID || unary_ops.begin()[0] == GGML_UNARY_OP_SOFTPLUS)) {
+         const ggml_tensor * unary = cgraph->nodes[node_idx];
+@@ -2457,6 +2486,11 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+         return 1;
+     }
+ 
++    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_ADD, GGML_OP_UNARY, GGML_OP_MUL }, { GGML_UNARY_OP_SOFTPLUS })) {
++        ggml_cuda_op_unary_mul_bias(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2]);
++        return 2;
++    }
++
+     if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_UNARY, GGML_OP_MUL }, { GGML_UNARY_OP_SILU }) ||
+         ggml_cuda_can_fuse(cgraph, i, { GGML_OP_UNARY, GGML_OP_MUL }, { GGML_UNARY_OP_SIGMOID }) ||
+         ggml_cuda_can_fuse(cgraph, i, { GGML_OP_UNARY, GGML_OP_MUL }, { GGML_UNARY_OP_SOFTPLUS })) {
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index 3c9060a..a183161 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -380,6 +380,18 @@ bool ggml_cuda_should_use_mmvq(enum ggml_type type, int cc, int64_t ne11) {
+                 return ne11 <= MMVQ_MAX_BATCH_SIZE;
+         }
+     }
++    if (GGML_CUDA_CC_IS_NVIDIA(cc) && cc == GGML_CUDA_CC_TURING) {
++        switch (type) { // tuned on RTX 2060 SUPER: no few-row MMQ, so k-quants go to MMQ early
++            case GGML_TYPE_Q2_K:
++            case GGML_TYPE_Q3_K:
++            case GGML_TYPE_Q4_K:
++            case GGML_TYPE_Q5_K:
++            case GGML_TYPE_Q6_K:
++                return ne11 <= 1;
++            default:
++                return ne11 <= MMVQ_MAX_BATCH_SIZE;
++        }
++    }
+     if (GGML_CUDA_CC_IS_NVIDIA(cc) && cc == GGML_CUDA_CC_VOLTA) {
+         switch (type) {
+             case GGML_TYPE_Q2_K:
+diff --git a/ggml/src/ggml-cuda/unary.cu b/ggml/src/ggml-cuda/unary.cu
+index 260b90e..2b2f4e6 100644
+--- a/ggml/src/ggml-cuda/unary.cu
++++ b/ggml/src/ggml-cuda/unary.cu
+@@ -777,6 +777,52 @@ void ggml_cuda_op_unary_mul(ggml_backend_cuda_context & ctx, ggml_tensor * unary
+     }
+ }
+ 
++/* fused add(bias) + unary + mul */
++
++template <float (*op)(float)>
++static __global__ void unary_mul_bias_kernel(const float * x, const float * bias, const float * mul, float * dst,
++                                             const int64_t k, const int64_t n) {
++    const int64_t i = int64_t(blockDim.x)*blockIdx.x + threadIdx.x;
++
++    if (i >= k) {
++        return;
++    }
++
++    // bias and mul broadcast over the trailing dimensions
++    ggml_cuda_pdl_sync();
++    dst[i] = op(x[i] + bias[i % n]) * mul[i % n];
++}
++
++void ggml_cuda_op_unary_mul_bias(ggml_backend_cuda_context & ctx, ggml_tensor * add_node, ggml_tensor * unary_node, ggml_tensor * mul_node) {
++    const ggml_tensor * x    = add_node->src[0];
++    const ggml_tensor * bias = add_node->src[1];
++    const ggml_tensor * mul  = mul_node->src[0] == unary_node ? mul_node->src[1] : mul_node->src[0];
++
++    GGML_ASSERT(x->type == GGML_TYPE_F32 && add_node->type == GGML_TYPE_F32 && mul_node->type == GGML_TYPE_F32);
++    GGML_ASSERT(ggml_is_contiguous(x));
++    GGML_ASSERT(bias->type == GGML_TYPE_F32 && bias->nb[0] == sizeof(float));
++    GGML_ASSERT(mul->type == GGML_TYPE_F32 && mul->nb[0] == sizeof(float));
++    GGML_ASSERT(ggml_nelements(bias) == add_node->ne[0]);
++    GGML_ASSERT(ggml_nelements(mul) == mul_node->ne[0]);
++
++    cudaStream_t stream = ctx.stream();
++
++    const int64_t k = ggml_nelements(mul_node);
++    const int64_t n = mul_node->ne[0];
++
++    const int64_t num_blocks = (k + CUDA_GLU_BLOCK_SIZE - 1) / CUDA_GLU_BLOCK_SIZE;
++    const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params((dim3) num_blocks, CUDA_GLU_BLOCK_SIZE, 0, stream);
++
++    switch (ggml_get_unary_op(unary_node)) {
++        case GGML_UNARY_OP_SOFTPLUS:
++            ggml_cuda_kernel_launch(unary_mul_bias_kernel<op_softplus>, launch_params,
++                (const float *) x->data, (const float *) bias->data, (const float *) mul->data, (float *) mul_node->data, k, n);
++            break;
++        default:
++            GGML_ABORT("Unsupported unary op for fused add+unary+mul");
++    }
++}
++
+ /* fused relu + sqr */
+ 
+ void ggml_cuda_op_relu_sqr(ggml_backend_cuda_context & ctx, ggml_tensor * relu_node, ggml_tensor * sqr_node) {
+diff --git a/ggml/src/ggml-cuda/unary.cuh b/ggml/src/ggml-cuda/unary.cuh
+index c6ffdb9..26bae6b 100644
+--- a/ggml/src/ggml-cuda/unary.cuh
++++ b/ggml/src/ggml-cuda/unary.cuh
+@@ -93,6 +93,8 @@ void ggml_cuda_op_xielu(ggml_backend_cuda_context & ctx, ggml_tensor * dst);
+ 
+ void ggml_cuda_op_unary_mul(ggml_backend_cuda_context & ctx, ggml_tensor * unary_node, ggml_tensor * mul_node);
+ 
++void ggml_cuda_op_unary_mul_bias(ggml_backend_cuda_context & ctx, ggml_tensor * add_node, ggml_tensor * unary_node, ggml_tensor * mul_node);
++
+ void ggml_cuda_op_relu_sqr(ggml_backend_cuda_context & ctx, ggml_tensor * relu_node, ggml_tensor * sqr_node);
+ 
+ __device__ __forceinline__ float ggml_cuda_op_silu_single(float x) {
+diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
+index ca75d58..74748ef 100644
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -10,6 +10,7 @@
+ #include <array>
+ #include <cinttypes>
+ #include <cstdint>
++#include <cstdlib>
+ #include <cstring>
+ #include <future>
+ #include <regex>
+@@ -1152,7 +1153,9 @@ static bool weight_buft_supported(const llama_hparams & hparams, ggml_tensor * w
+ 
+     // create a temporary dummy buffer for the weight so that supports_op can check the buffer type
+     GGML_ASSERT(w->buffer == nullptr);
+-    w->buffer = ggml_backend_buft_alloc_buffer(buft, 0);
++    // A non-zero size is used on purpose: some allocators return NULL for zero-byte requests,
++    // which would make supports_op see a null buffer and silently reject an otherwise valid buft.
++    w->buffer = ggml_backend_buft_alloc_buffer(buft, 64);
+     bool op_supported = ggml_backend_dev_supports_op(dev, op_tensor);
+     ggml_backend_buffer_free(w->buffer);
+     w->buffer = nullptr;
+@@ -1160,13 +1163,74 @@ static bool weight_buft_supported(const llama_hparams & hparams, ggml_tensor * w
+     return op_supported;
+ }
+ 
++// LOLIK_PREFER_REPACK selects which MoE expert tensors should go into the CPU_REPACK buffer
++// (the Q4_Kx8 interleaved SIMD kernels) instead of the pinned host buffer + generic vec_dot.
++// Accepted values: "all"/"1" for every expert tensor, or a comma/space separated list of
++// layer numbers and ranges, e.g. "0-7,12" or "blk.3,blk.4". Restricting to a few layers keeps
++// the extra repacked copy small (a full repack roughly doubles resident RAM to ~40 GB).
++static bool lolik_wants_repack(const char * name) {
++    const char * env = getenv("LOLIK_PREFER_REPACK");
++    if (env == nullptr || name == nullptr) return false;
++    if (strstr(name, "_exps") == nullptr) return false;
++    if (strcmp(env, "all") == 0 || strcmp(env, "1") == 0) return true;
++
++    const char * blk = strstr(name, "blk.");
++    if (blk == nullptr) return false;
++    const int layer = atoi(blk + 4);
++
++    const char * p = env;
++    while (*p != '\0') {
++        while (*p == ',' || *p == ' ') ++p;
++        if (*p == '\0') break;
++        const int lo = atoi(p);
++        int hi = lo;
++        while (*p != '\0' && *p != ',') {
++            if (*p == '-') hi = atoi(p + 1);
++            ++p;
++        }
++        if (layer >= lo && layer <= hi) return true;
++        if (*p == ',') ++p;
++    }
++    return false;
++}
++
+ // find the first buffer type in the list that can use the tensor
+-static ggml_backend_buffer_type_t select_weight_buft(const llama_hparams & hparams, ggml_tensor * tensor, const ggml_tensor * scale_meta, ggml_op op, const buft_list_t * buft_list) {
++// allow_repack must be true only for tensors whose layer is assigned to the CPU. The GPU buffer
++// list also contains the CPU buffer types as a fallback, so without this gate a repack request
++// would move GPU-resident experts into CPU memory.
++static ggml_backend_buffer_type_t select_weight_buft(const llama_hparams & hparams, ggml_tensor * tensor, const ggml_tensor * scale_meta, ggml_op op, const buft_list_t * buft_list, bool allow_repack = false) {
+     GGML_ASSERT(!buft_list->empty());
++
++    // The CUDA pinned-host buffer is listed before the CPU extra buffers, and the base
++    // MUL_MAT_ID support check accepts it, so MoE expert tensors land in host memory and are
++    // computed by the reference mul_mat_id path. LOLIK_PREFER_REPACK makes the selected expert
++    // tensors try the CPU_REPACK buffer first, which selects the Q4_Kx8 interleaved SIMD
++    // kernels instead. Off by default; the math is the same, only the memory layout changes.
++    const bool prefer_repack = allow_repack && tensor != nullptr && lolik_wants_repack(tensor->name);
++
++    if (prefer_repack) {
++        for (const auto & cur : *buft_list) {
++            const char * buft_name = ggml_backend_buft_name(cur.second);
++            if (buft_name == nullptr || strstr(buft_name, "REPACK") == nullptr) {
++                continue;
++            }
++            if (weight_buft_supported(hparams, tensor, scale_meta, op, cur.second, cur.first)) {
++                if (getenv("LOLIK_BUFT_STATS")) {
++                    fprintf(stderr, "[BUFT] %s -> %s\n", tensor->name, buft_name);
++                }
++                return cur.second;
++            }
++        }
++    }
++
+     for (const auto & cur : *buft_list) {
+         ggml_backend_dev_t cur_dev = cur.first;
+         ggml_backend_buffer_type_t cur_buft = cur.second;
+         if (weight_buft_supported(hparams, tensor, scale_meta, op, cur_buft, cur_dev)) {
++            if (getenv("LOLIK_BUFT_STATS") && tensor != nullptr && tensor->name != nullptr &&
++                strstr(tensor->name, "_exps") != nullptr) {
++                fprintf(stderr, "[BUFT] %s -> %s\n", tensor->name, ggml_backend_buft_name(cur_buft));
++            }
+             return cur_buft;
+         }
+     }
+@@ -1393,7 +1457,7 @@ struct ggml_tensor * llama_model_loader::create_tensor(
+                 if (std::regex_search(tensor_name, pattern)) {
+                     if (overrides->buft == ggml_backend_cpu_buffer_type()) {
+                         // when overriding to a CPU buffer, consider the extra buffer types
+-                        buft = select_weight_buft(hparams, t_meta, scale_meta, op, buft_list_cpu);
++                        buft = select_weight_buft(hparams, t_meta, scale_meta, op, buft_list_cpu, /*allow_repack=*/ true);
+                         if (use_mmap) {
+                             static std::once_flag once;
+                             std::call_once(once, [] {
+@@ -1414,7 +1478,10 @@ struct ggml_tensor * llama_model_loader::create_tensor(
+         }
+ 
+         if (!buft) {
+-            buft = select_weight_buft(hparams, t_meta, scale_meta, op, buft_list);
++            // repack is only allowed when this tensor already belongs to the CPU buffer list;
++            // for GPU layers the same list also contains CPU bufts as a fallback.
++            const bool on_cpu = buft_list == buft_list_cpu;
++            buft = select_weight_buft(hparams, t_meta, scale_meta, op, buft_list, on_cpu);
+             if (!buft) {
+                 throw std::runtime_error(format("failed to find a compatible buffer type for tensor %s", tn.str().c_str()));
+             }
+diff --git a/tools/llama-bench/llama-bench.cpp b/tools/llama-bench/llama-bench.cpp
+index 981599d..e30bdc5 100644
+--- a/tools/llama-bench/llama-bench.cpp
++++ b/tools/llama-bench/llama-bench.cpp
+@@ -1287,6 +1287,14 @@ struct cmd_params_instance {
+         cparams.op_offload      = !no_op_offload;
+         cparams.swa_full        = false;
+ 
++        // local benchmark knobs: llama-bench has no CLI for these
++        if (const char * e = getenv("LOLIK_MOE_CACHE_MIB")) {
++            cparams.moe_cache_size = (size_t) atoll(e) * 1024 * 1024;
++        }
++        if (const char * e = getenv("LOLIK_MOE_CACHE_CPU_SHARE")) {
++            cparams.moe_cache_cpu_share = (float) atof(e);
++        }
++
+         return cparams;
+     }
+ };

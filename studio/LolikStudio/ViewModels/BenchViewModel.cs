@@ -409,23 +409,26 @@ public sealed class BenchViewModel : ObservableObject, IActivatable, IDisposable
             }
             else
             {
-                using var stream = File.Create(dlg.FileName);
-                using var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true });
-                writer.WriteStartObject();
-                writer.WriteString("runId", _currentRunId);
-                writer.WriteString("exportedAt", DateTime.UtcNow.ToString("O"));
-                writer.WriteStartArray("results");
-                foreach (var row in Results)
+                using var stream = new MemoryStream();
+                using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
                 {
-                    try
+                    writer.WriteStartObject();
+                    writer.WriteString("runId", _currentRunId);
+                    writer.WriteString("exportedAt", DateTime.UtcNow.ToString("O"));
+                    writer.WriteStartArray("results");
+                    foreach (var row in Results)
                     {
-                        using var doc = JsonDocument.Parse(row.RawJson);
-                        doc.RootElement.WriteTo(writer);
+                        try
+                        {
+                            using var doc = JsonDocument.Parse(row.RawJson);
+                            doc.RootElement.WriteTo(writer);
+                        }
+                        catch (JsonException) { }
                     }
-                    catch (JsonException) { }
+                    writer.WriteEndArray();
+                    writer.WriteEndObject();
                 }
-                writer.WriteEndArray();
-                writer.WriteEndObject();
+                await File.WriteAllBytesAsync(dlg.FileName, stream.ToArray());
             }
             Status = L.T("export_done");
         }

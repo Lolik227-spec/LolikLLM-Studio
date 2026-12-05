@@ -1,5 +1,6 @@
 using System.Globalization;
 using LolikBackend.Contracts;
+using LolikBackend.Storage;
 
 namespace LolikBackend.Supervisor;
 
@@ -10,7 +11,15 @@ namespace LolikBackend.Supervisor;
 /// </summary>
 public static class ProfileArgsBuilder
 {
-    private const string SpecDraftDflash2 = "draft-dflash2";
+    private const string SpecDraftDflash = "draft-dflash";
+
+    /// <summary>Legacy value accepted from older saved profiles and normalized to draft-dflash.</summary>
+    private const string SpecDraftDflashLegacy = "draft-dflash2";
+
+    private static string CanonicalSpecType(string value) =>
+        string.Equals(value.Trim(), SpecDraftDflashLegacy, StringComparison.OrdinalIgnoreCase)
+            ? SpecDraftDflash
+            : value.Trim();
 
     private static readonly HashSet<string> CacheTypes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -42,7 +51,39 @@ public static class ProfileArgsBuilder
             "--no-webui",
             // one slot: idle slots add a full expert pass each decode step and cut throughput 2-4x
             "--parallel", "1",
+            // Continuous batching keeps the single slot responsive while a long prompt is prefilled.
+            "--cont-batching",
+            // Never let the engine silently discard the oldest tokens. A request that does not fit
+            // the effective context now fails with an explicit overflow instead of being truncated.
+            "--no-context-shift",
         };
+
+        // Prefix reuse between agentic requests comes from the normal slot prompt cache. This
+        // llama.cpp tree rejects --cache-reuse chunk shifting for the hybrid Gated-DeltaNet model
+        // ("cache_reuse is not supported by this context"), so the flag is only emitted when a
+        // profile explicitly asks for it; defaults must not pass a value the server ignores.
+        var cacheReuse = args.CacheReuse ?? 0;
+        if (cacheReuse > 0)
+        {
+            argv.Add("--cache-reuse");
+            argv.Add(cacheReuse.ToString(CultureInfo.InvariantCulture));
+        }
+
+        // Slot save/restore support. The directory must exist before llama-server parses the flag;
+        // AppPaths.EnsureCreated() creates it at startup.
+        try
+        {
+            Directory.CreateDirectory(AppPaths.SlotsDir);
+            argv.Add("--slot-save-path");
+            argv.Add(AppPaths.SlotsDir);
+        }
+        catch
+        {
+            // A missing/read-only data directory must not make the model unlaunchable.
+        }
+
+        // NOTE: this llama.cpp tree has no --defrag-thold option (checked in
+        // core/llama.cpp/common/arg.cpp), so it is intentionally omitted rather than guessed.
 
         if (args.ContextSize is { } context)
         {
@@ -110,6 +151,12 @@ public static class ProfileArgsBuilder
             argv.Add(flashAttn.Trim().ToLowerInvariant());
         }
 
+        if (args.Poll is { } poll)
+        {
+            argv.Add("--poll");
+            argv.Add(poll.ToString(CultureInfo.InvariantCulture));
+        }
+
         // This llama.cpp build has no --no-mmap; mmap is the default and an explicit
         // "none" loading mode is the supported opt-out.
         if (args.Mmap == false)
@@ -121,7 +168,9 @@ public static class ProfileArgsBuilder
         if (!string.IsNullOrWhiteSpace(args.SpecType))
         {
             argv.Add("--spec-type");
-            argv.Add(args.SpecType.Trim());
+            // draft-dflash2 is rejected by the engine for this model; canonicalize the legacy
+            // value so a stale profile can never silently disable speculation.
+            argv.Add(CanonicalSpecType(args.SpecType));
 
             if (!string.IsNullOrWhiteSpace(args.SpecDraftModelPath))
             {
@@ -148,7 +197,9 @@ public static class ProfileArgsBuilder
         RequireRange(args.Ubatch, 1, 8192, "ubatch");
         RequireRange(args.ContextSize, 1, 8 * 1024 * 1024, "contextSize");
         RequireRange(args.SpecNMax, 1, 256, "specNMax");
+        RequireRange(args.Poll, 0, 1_000_000, "poll");
         RequireRange(args.ExpertCacheMb, 0, 1024 * 1024, "expertCacheMb");
+        RequireRange(args.CacheReuse, 0, 1_000_000, "cacheReuse");
 
         if (args.Batch is { } batch && args.Ubatch is { } ubatch && ubatch > batch)
             throw new ArgumentException("ubatch must not exceed batch.");
@@ -166,8 +217,10 @@ public static class ProfileArgsBuilder
 
         if (!string.IsNullOrWhiteSpace(args.SpecType))
         {
-            if (!string.Equals(args.SpecType.Trim(), SpecDraftDflash2, StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException($"specType '{args.SpecType}' is not supported. Allowed: {SpecDraftDflash2}.");
+            var specType = CanonicalSpecType(args.SpecType);
+            if (!string.Equals(specType, SpecDraftDflash, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException(
+                    $"specType '{args.SpecType}' is not supported. Allowed: {SpecDraftDflash}.");
 
             if (!string.IsNullOrWhiteSpace(args.SpecDraftModelPath))
             {

@@ -279,6 +279,51 @@ public sealed class ControlApi
         return health;
     }
 
+    // ---------------- Main modes / runtime ----------------
+
+    public Task<ModesResponse?> GetModesAsync(CancellationToken ct = default)
+        => GetAsync<ModesResponse>("/api/modes", ct);
+
+    public Task<ModeActivationStartDto?> ActivateModeAsync(string modeId, CancellationToken ct = default)
+    {
+        var path = "/api/modes/" + Uri.EscapeDataString(modeId) + "/activate";
+        return PostAsync<ModeActivationStartDto>(path, null, ct);
+    }
+
+    public Task<ModeJobDto?> GetModeJobAsync(CancellationToken ct = default)
+        => GetAsync<ModeJobDto>("/api/modes/job", ct);
+
+    /// <summary>Best-effort cancel; older backends do not expose it, so failure is non-fatal.</summary>
+    public Task<bool> CancelModeSwitchAsync(CancellationToken ct = default)
+        => PostAsync("/api/modes/cancel", null, ct);
+
+    /// <summary>
+    /// Reads the chat performance strip. Prefers <c>GET /api/runtime</c>; when that endpoint is not
+    /// available yet it degrades to the existing <c>/api/metrics</c> snapshot and leaves cache
+    /// counters empty rather than inventing values.
+    /// </summary>
+    public async Task<RuntimeStatsDto?> GetRuntimeStatsAsync(CancellationToken ct = default)
+    {
+        var runtime = await GetAsync<RuntimeStatsDto>("/api/runtime", ct);
+        if (runtime != null) return runtime;
+
+        var metrics = await GetAsync<MetricPoint>("/api/metrics", ct);
+        if (metrics == null) return null;
+
+        return new RuntimeStatsDto
+        {
+            Live = metrics.ServerStatus is "running" or "ready",
+            DecodeTps = metrics.DecodeTps,
+            PrefillTps = metrics.PrefillTps,
+            TtftMs = metrics.TtftMs,
+            VramUsedMb = metrics.VramDedicatedMb,
+            ContextUsed = metrics.CtxTokens,
+            ContextSize = metrics.CtxSize,
+            GeneratedTokens = metrics.GenTokens,
+            Ts = metrics.Ts
+        };
+    }
+
     // ---------------- SSE ----------------
 
     /// <summary>Reads an SSE endpoint, invoking onData for every JSON payload. Reconnects are up to the caller.</summary>
@@ -364,23 +409,43 @@ public sealed class ControlApi
         req.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("text/event-stream"));
         ApplyApiKey(req);
 
-        using var resp = await _streamHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        // The proxy opens the SSE stream before generation starts, so headers should arrive fast.
+        // Bound the wait anyway: a wedged backend must never leave the chat spinning forever.
+        using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        headerCts.CancelAfter(TimeSpan.FromSeconds(120));
+
+        HttpResponseMessage resp;
+        try
+        {
+            resp = await _streamHttp
+                .SendAsync(req, HttpCompletionOption.ResponseHeadersRead, headerCts.Token)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            SetOnline(false);
+            throw new ControlApiException("Timed out waiting for the model to start responding.");
+        }
+
+        using var _resp = resp;
         if (!resp.IsSuccessStatusCode)
         {
             if (resp.StatusCode == HttpStatusCode.Unauthorized) InvalidateApiKey();
-            var err = await resp.Content.ReadAsStringAsync(ct);
-            throw new ControlApiException($"HTTP {(int)resp.StatusCode}", resp.StatusCode, Truncate(err, 800));
+            var err = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            throw new ControlApiException(DescribeHttpError(resp.StatusCode, err), resp.StatusCode, Truncate(err, 800));
         }
 
         SetOnline(true);
-        await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+        // Everything below runs on the thread pool: token delivery must never flood the UI
+        // dispatcher (that starves layout/rendering and makes the reply look non-streaming).
+        await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         using var reader = new StreamReader(stream, Encoding.UTF8);
         var buffer = new StringBuilder();
         bool done = false;
 
         while (!ct.IsCancellationRequested && !done)
         {
-            var line = await reader.ReadLineAsync(ct);
+            var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
             if (line == null) break;
             if (line.Length == 0)
             {
@@ -409,6 +474,18 @@ public sealed class ControlApi
         {
             using var doc = JsonDocument.Parse(payload);
             var root = doc.RootElement;
+
+            // The proxy (and llama-server) report mid-stream failures in the SSE envelope
+            // instead of an HTTP status. Surface them instead of showing an empty reply.
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("error", out var error))
+            {
+                var message = DescribeErrorElement(error);
+                throw new ControlApiException(
+                    string.IsNullOrWhiteSpace(message) ? L.T("backend_request_failed") : message,
+                    null,
+                    Truncate(payload, 800));
+            }
+
             var chunk = new ChatStreamChunk();
 
             if (root.TryGetProperty("choices", out var choices) && choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0)
@@ -442,6 +519,8 @@ public sealed class ControlApi
                 chunk.PredictedPerSecond = GetDouble(timings, "predicted_per_second");
                 chunk.PromptMs = GetDouble(timings, "prompt_ms");
                 chunk.PredictedMs = GetDouble(timings, "predicted_ms");
+                chunk.DraftN = GetDouble(timings, "draft_n");
+                chunk.DraftNAccepted = GetDouble(timings, "draft_n_accepted");
                 chunk.PromptTokens ??= GetInt(timings, "prompt_n");
                 chunk.CompletionTokens ??= GetInt(timings, "predicted_n");
             }
@@ -477,5 +556,53 @@ public sealed class ControlApi
     {
         if (string.IsNullOrEmpty(text)) return "";
         return text.Length <= max ? text : text[..max] + "…";
+    }
+
+    /// <summary>Turns an OpenAI error envelope into one readable sentence.</summary>
+    private static string DescribeHttpError(HttpStatusCode status, string? body)
+    {
+        var headline = status switch
+        {
+            HttpStatusCode.TooManyRequests => "The inference queue is full; retry in a moment.",
+            HttpStatusCode.ServiceUnavailable => "The backend is not ready (no model loaded).",
+            HttpStatusCode.BadGateway => "The backend could not reach llama-server.",
+            HttpStatusCode.GatewayTimeout => "The backend timed out.",
+            HttpStatusCode.Unauthorized => "Local API key is missing or invalid.",
+            _ => $"HTTP {(int)status}",
+        };
+
+        var detail = ExtractErrorMessage(body);
+        return string.IsNullOrWhiteSpace(detail) ? headline : $"{headline} {detail}";
+    }
+
+    private static string ExtractErrorMessage(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return "";
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("error", out var error))
+                return DescribeErrorElement(error);
+        }
+        catch (JsonException)
+        {
+            // Not JSON (proxy page, HTML, ...): do not echo arbitrary payloads in the chat.
+        }
+        return "";
+    }
+
+    private static string DescribeErrorElement(JsonElement error)
+    {
+        if (error.ValueKind == JsonValueKind.String)
+            return error.GetString() ?? "";
+        if (error.ValueKind == JsonValueKind.Object)
+        {
+            if (error.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String)
+                return message.GetString() ?? "";
+            if (error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String)
+                return code.GetString() ?? "";
+        }
+        return "";
     }
 }
